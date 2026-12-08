@@ -1,0 +1,808 @@
+'use strict';
+/* Kartenfach – Kunden- und Bonuskarten als Web-App.
+   Alle Daten bleiben lokal auf dem Gerät (IndexedDB). */
+
+// ---------- Barcode-Formate ----------
+const FORMATS = [
+  { id: 'code128', label: 'Code 128', bcid: 'code128', linear: true },
+  { id: 'ean13', label: 'EAN-13', bcid: 'ean13', linear: true },
+  { id: 'ean8', label: 'EAN-8', bcid: 'ean8', linear: true },
+  { id: 'upca', label: 'UPC-A', bcid: 'upca', linear: true },
+  { id: 'upce', label: 'UPC-E', bcid: 'upce', linear: true },
+  { id: 'code39', label: 'Code 39', bcid: 'code39', linear: true },
+  { id: 'code93', label: 'Code 93', bcid: 'code93', linear: true },
+  { id: 'itf', label: 'ITF (2 aus 5)', bcid: 'interleaved2of5', linear: true },
+  { id: 'codabar', label: 'Codabar', bcid: 'rationalizedCodabar', linear: true },
+  { id: 'qr', label: 'QR-Code', bcid: 'qrcode', linear: false },
+  { id: 'datamatrix', label: 'Data Matrix', bcid: 'datamatrix', linear: false },
+  { id: 'pdf417', label: 'PDF417', bcid: 'pdf417', linear: false, wide: true },
+  { id: 'aztec', label: 'Aztec', bcid: 'azteccode', linear: false },
+  { id: 'none', label: 'Kein Barcode (nur Nummer/Foto)' }
+];
+const fmt = id => FORMATS.find(f => f.id === id) || FORMATS[0];
+
+const SUGGESTIONS = [
+  ['Payback', '#0046AA'], ['DeutschlandCard', '#E3000F'], ['IKEA Family', '#0058A3'],
+  ['Lidl Plus', '#0050AA'], ['dm', '#002D72'], ['Rossmann', '#C8102E'], ['REWE', '#CC071E'],
+  ['Kaufland', '#E10915'], ['Bio Company', '#5B8C2A'], ['Alnatura', '#7AA33A'],
+  ['Decathlon', '#0082C3'], ['Douglas', '#1A1A1A'], ['Edeka', '#1C4E9D'], ['ADAC', '#FFCC00']
+];
+const suggestedColor = name => {
+  const n = (name || '').trim().toLowerCase();
+  const hit = SUGGESTIONS.find(([s]) => s.toLowerCase() === n || (n.length > 2 && s.toLowerCase().startsWith(n)));
+  return hit ? hit[1] : null;
+};
+
+// ---------- Hilfsfunktionen ----------
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+
+function textColor(hex) {
+  const v = parseInt((hex || '#0A84FF').replace('#', ''), 16);
+  const r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.65 ? '#000' : '#fff';
+}
+
+function toast(msg, ms = 2200) {
+  const t = $('#toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+
+function distance(a, b) {
+  const R = 6371000, rad = x => x * Math.PI / 180;
+  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// ---------- Einstellungen ----------
+const settings = {
+  get viewMode() { return localStorage.getItem('kf.view') || 'grid'; },
+  set viewMode(v) { localStorage.setItem('kf.view', v); },
+  get autoOpen() { return localStorage.getItem('kf.autoOpen') !== '0'; },
+  set autoOpen(v) { localStorage.setItem('kf.autoOpen', v ? '1' : '0'); },
+  get hideInstall() { return localStorage.getItem('kf.hideInstall') === '1'; },
+  set hideInstall(v) { localStorage.setItem('kf.hideInstall', v ? '1' : '0'); }
+};
+
+// ---------- Datenbank (IndexedDB) ----------
+const db = {
+  _db: null,
+  open() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open('kartenfach', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('cards', { keyPath: 'id' });
+      req.onsuccess = () => { this._db = req.result; resolve(); };
+      req.onerror = () => reject(req.error);
+    });
+  },
+  _tx(mode) { return this._db.transaction('cards', mode).objectStore('cards'); },
+  all() {
+    return new Promise((resolve, reject) => {
+      const req = this._tx('readonly').getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  },
+  put(card) {
+    return new Promise((resolve, reject) => {
+      const req = this._tx('readwrite').put(card);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  },
+  remove(id) {
+    return new Promise((resolve, reject) => {
+      const req = this._tx('readwrite').delete(id);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  }
+};
+
+const state = { cards: [], search: '', nearby: [], here: null, autoOpened: false };
+
+function newCard(data = {}) {
+  return {
+    id: uid(), name: '', number: '', format: 'code128', color: '#0A84FF', notes: '',
+    front: null, back: null, favorite: false, useCount: 0, lastUsed: 0, stores: [],
+    createdAt: Date.now(), ...data
+  };
+}
+async function saveCard(card) {
+  const i = state.cards.findIndex(c => c.id === card.id);
+  if (i >= 0) state.cards[i] = card; else state.cards.push(card);
+  await db.put(card);
+}
+async function deleteCard(id) {
+  state.cards = state.cards.filter(c => c.id !== id);
+  await db.remove(id);
+}
+
+// ---------- Barcode zeichnen ----------
+function prepareText(number, format) {
+  let t = (number || '').trim();
+  if (['ean13', 'ean8', 'upca', 'upce', 'itf'].includes(format)) t = t.replace(/[\s-]/g, '');
+  if (format === 'itf' && t.length % 2 === 1) t = '0' + t;
+  if (format === 'code39') t = t.toUpperCase();
+  if (format === 'codabar' && !/^[A-D].*[A-D]$/i.test(t)) t = 'A' + t + 'A';
+  return t;
+}
+
+/** Zeichnet den Barcode in ein Canvas. Gibt false zurück, wenn die Nummer nicht passt. */
+function drawBarcode(canvas, number, format, scale = 3) {
+  const f = fmt(format);
+  if (!f.bcid || !number) return false;
+  try {
+    const opts = { bcid: f.bcid, text: prepareText(number, format), scale, paddingwidth: 4, paddingheight: 4 };
+    if (f.linear) opts.height = 18;
+    bwipjs.toCanvas(canvas, opts);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// ---------- Barcode erkennen (ZXing) ----------
+const ZX = window.ZXing;
+const ZX_MAP = ZX ? new Map([
+  [ZX.BarcodeFormat.CODE_128, 'code128'], [ZX.BarcodeFormat.EAN_13, 'ean13'], [ZX.BarcodeFormat.EAN_8, 'ean8'],
+  [ZX.BarcodeFormat.UPC_A, 'upca'], [ZX.BarcodeFormat.UPC_E, 'upce'], [ZX.BarcodeFormat.CODE_39, 'code39'],
+  [ZX.BarcodeFormat.CODE_93, 'code93'], [ZX.BarcodeFormat.ITF, 'itf'], [ZX.BarcodeFormat.CODABAR, 'codabar'],
+  [ZX.BarcodeFormat.QR_CODE, 'qr'], [ZX.BarcodeFormat.DATA_MATRIX, 'datamatrix'],
+  [ZX.BarcodeFormat.PDF_417, 'pdf417'], [ZX.BarcodeFormat.AZTEC, 'aztec']
+]) : new Map();
+
+function makeReader() {
+  const hints = new Map();
+  hints.set(ZX.DecodeHintType.TRY_HARDER, true);
+  hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [...ZX_MAP.keys()]);
+  if (ZX.DecodeHintType.RETURN_CODABAR_START_END !== undefined) hints.set(ZX.DecodeHintType.RETURN_CODABAR_START_END, true);
+  return new ZX.BrowserMultiFormatReader(hints);
+}
+const resultToCode = r => ({ number: r.getText(), format: ZX_MAP.get(r.getBarcodeFormat()) || 'none' });
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+/** Verkleinert ein Bild (Datei oder URL) und gibt eine JPEG-Data-URL zurück. */
+async function imageToDataURL(fileOrUrl, max = 1400, quality = 0.78) {
+  const url = typeof fileOrUrl === 'string' ? fileOrUrl : URL.createObjectURL(fileOrUrl);
+  try {
+    const img = await loadImage(url);
+    const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', quality);
+  } finally {
+    if (typeof fileOrUrl !== 'string') URL.revokeObjectURL(url);
+  }
+}
+
+/** Sucht einen Barcode auf einem Foto/Screenshot. */
+async function detectInImage(file) {
+  if (!ZX) return null;
+  const reader = makeReader();
+  for (const size of [1800, 1000, 2600]) {
+    try {
+      const url = await imageToDataURL(file, size, 0.92);
+      const r = await reader.decodeFromImageUrl(url);
+      if (r) return resultToCode(r);
+    } catch (e) { /* nächste Größe versuchen */ }
+  }
+  return null;
+}
+
+/** Kamera-Scanner im Vollbild. */
+function openScanner() {
+  return new Promise(resolve => {
+    if (!ZX || !navigator.mediaDevices?.getUserMedia) {
+      toast('Kamera-Scanner wird hier nicht unterstützt.');
+      return resolve(null);
+    }
+    const el = document.createElement('div');
+    el.className = 'scanner';
+    el.innerHTML = `<video playsinline muted autoplay></video><div class="frame"></div>
+      <div class="bar"><div>Barcode in den Rahmen halten</div><button type="button">Abbrechen</button></div>`;
+    document.body.appendChild(el);
+    const reader = makeReader();
+    let done = false;
+    const finish = res => {
+      if (done) return; done = true;
+      try { reader.reset(); } catch (e) {}
+      el.remove();
+      resolve(res);
+    };
+    el.querySelector('button').onclick = () => finish(null);
+    reader.decodeFromConstraints(
+      { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+      el.querySelector('video'),
+      (result) => {
+        if (result) {
+          if (navigator.vibrate) navigator.vibrate(60);
+          finish(resultToCode(result));
+        }
+      }
+    ).catch(() => {
+      toast('Kein Kamerazugriff. Bitte in den Einstellungen erlauben.', 3500);
+      finish(null);
+    });
+  });
+}
+
+function pickFiles({ multiple = false } = {}) {
+  return new Promise(resolve => {
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = 'image/*'; input.multiple = multiple;
+    input.onchange = () => resolve([...(input.files || [])]);
+    input.click();
+  });
+}
+
+// ---------- Teilen per Link ----------
+const b64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromB64url = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+
+async function encodeShare(cards) {
+  const payload = { v: 1, cards: cards.map(c => ({ n: c.name, k: c.number, f: c.format, c: c.color, o: c.notes || undefined })) };
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  if (window.CompressionStream) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+    let bin = ''; for (const b of buf) bin += String.fromCharCode(b);
+    return 'z' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  return 'j' + b64url(bytes);
+}
+
+async function decodeShare(code) {
+  const kind = code[0], bytes = fromB64url(code.slice(1));
+  let text;
+  if (kind === 'z') {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    text = await new Response(stream).text();
+  } else {
+    text = new TextDecoder().decode(bytes);
+  }
+  const data = JSON.parse(text);
+  return (data.cards || []).map(c => newCard({ name: c.n || 'Karte', number: c.k || '', format: c.f || 'code128', color: c.c || '#0A84FF', notes: c.o || '' }));
+}
+
+async function shareCards(cards) {
+  if (!cards.length) return toast('Keine Karten ausgewählt.');
+  const code = await encodeShare(cards);
+  const url = location.origin + location.pathname + '#import=' + code;
+  const title = cards.length === 1 ? `Kundenkarte: ${cards[0].name}` : `${cards.length} Kundenkarten`;
+  if (navigator.share) {
+    try { await navigator.share({ title, text: `${title} für Kartenfach – Link antippen zum Übernehmen:`, url }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  await navigator.clipboard?.writeText(url);
+  toast('Link kopiert – jetzt in WhatsApp oder Nachrichten einfügen.', 3000);
+}
+
+function extractImportCode(text) {
+  const m = /#import=([A-Za-z0-9_-]+)/.exec(text || '');
+  return m ? m[1] : null;
+}
+
+// ---------- Sicherung ----------
+async function exportBackup() {
+  const blob = new Blob([JSON.stringify({ kartenfach: 1, exportedAt: new Date().toISOString(), cards: state.cards })], { type: 'application/json' });
+  const name = `Kartenfach-Sicherung-${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([blob], name, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Kartenfach-Sicherung' }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function importBackupFile() {
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = 'application/json,.json';
+  input.onchange = async () => {
+    const file = input.files?.[0]; if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const cards = (data.cards || []).map(c => newCard({ ...c, id: uid() }));
+      openImportReview(cards, { title: 'Sicherung laden' });
+    } catch (e) { toast('Die Datei ist keine Kartenfach-Sicherung.'); }
+  };
+  input.click();
+}
+
+// ---------- Ansichten ----------
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+    else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (e) {}
+}
+
+function sortedCards() {
+  const q = state.search.trim().toLowerCase();
+  return state.cards
+    .filter(c => !q || c.name.toLowerCase().includes(q) || (c.number || '').toLowerCase().includes(q))
+    .sort((a, b) => (b.favorite - a.favorite) || (b.useCount - a.useCount) || (b.lastUsed - a.lastUsed) || a.name.localeCompare(b.name, 'de'));
+}
+
+function tileHTML(c) {
+  const photo = c.front && fmt(c.format).id === 'none';
+  const style = photo ? `background-image:url('${c.front}');color:#fff` : `background:${esc(c.color)};color:${textColor(c.color)}`;
+  const badges = (c.favorite ? '★' : '') + (c.stores?.length ? ' 📍' : '');
+  return `<button class="tile${photo ? ' photo' : ''}" data-open="${c.id}" style="${style}">
+    <span class="badges">${badges}</span><span class="name">${esc(c.name)}</span></button>`;
+}
+
+function renderList() {
+  keepAwake(false);
+  const app = $('#app');
+  const cards = sortedCards();
+  const showInstall = isIOS() && !isStandalone() && !settings.hideInstall;
+  app.innerHTML = `
+    <header class="top">
+      <div class="top-row">
+        <h1>Kartenfach</h1>
+        <button class="icon-btn" id="menu" aria-label="Menü">⚙︎</button>
+        <button class="icon-btn filled" id="add" aria-label="Karte hinzufügen">+</button>
+      </div>
+      ${state.cards.length ? `<input class="search" id="search" type="search" placeholder="Karte suchen" value="${esc(state.search)}" autocomplete="off">` : ''}
+    </header>
+    <main>
+      ${showInstall ? `<div class="group"><div class="row"><span class="lbl" style="font-size:15px">📲 <b>Auf den Home-Bildschirm legen:</b> unten auf <b>Teilen</b> tippen, dann <b>„Zum Home-Bildschirm“</b>. Dann startet Kartenfach wie eine App.</span><button class="link-btn" id="hide-install">OK</button></div></div>` : ''}
+      ${state.nearby.length && !state.search ? `<div class="near"><div class="label">📍 Du bist gerade hier</div><div class="grid list">${state.nearby.map(tileHTML).join('')}</div></div>` : ''}
+      ${state.cards.length ? `<div class="grid ${settings.viewMode === 'list' ? 'list' : ''}">${cards.map(tileHTML).join('')}</div>
+        ${!cards.length ? '<p class="empty">Keine Karte gefunden.</p>' : ''}` : `
+        <div class="empty"><div class="big">💳</div><h3>Noch keine Karten</h3>
+          <p>Scanne den Barcode deiner Kundenkarte, lies ihn aus einem Foto oder tippe die Nummer ein.</p>
+          <button class="btn primary" id="first">Erste Karte hinzufügen</button>
+          <button class="btn secondary" id="bulk-empty">Aus Screenshots importieren (z.&nbsp;B. Klarna)</button>
+        </div>`}
+    </main>`;
+
+  app.querySelectorAll('[data-open]').forEach(b => (b.onclick = () => openCard(b.dataset.open)));
+  $('#add').onclick = openAddMenu;
+  $('#menu').onclick = openSettingsMenu;
+  $('#first')?.addEventListener('click', () => openEditor(null));
+  $('#bulk-empty')?.addEventListener('click', bulkImport);
+  $('#hide-install')?.addEventListener('click', () => { settings.hideInstall = true; renderList(); });
+  const s = $('#search');
+  if (s) s.oninput = () => {
+    state.search = s.value;
+    const pos = s.selectionStart;
+    renderList();
+    const n = $('#search'); n.focus(); n.setSelectionRange(pos, pos);
+  };
+}
+
+async function openCard(id, { push = true } = {}) {
+  const card = state.cards.find(c => c.id === id);
+  if (!card) return renderList();
+  card.useCount = (card.useCount || 0) + 1;
+  card.lastUsed = Date.now();
+  saveCard(card);
+  if (push) history.pushState({ card: id }, '', '#karte');
+  renderCard(card);
+}
+
+function renderCard(card) {
+  keepAwake(true);
+  const f = fmt(card.format);
+  const fg = textColor(card.color);
+  const app = $('#app');
+  app.innerHTML = `
+    <div class="show">
+      <header class="top"><div class="top-row">
+        <button class="link-btn" id="back">‹ Karten</button>
+        <h2></h2>
+        <button class="link-btn" id="edit" style="text-align:right">Bearbeiten</button>
+      </div></header>
+      <div class="face" style="background:${esc(card.color)};color:${fg}">
+        <div class="title">${esc(card.name)} ${card.favorite ? '★' : ''}</div>
+        <div id="code-slot" style="width:100%"></div>
+        ${card.number ? `<div class="number">${esc(formatNumber(card.number))}</div>
+          <button class="chip-btn" id="copy" style="color:${fg}">Nummer kopieren</button>` : ''}
+      </div>
+      <p class="tip">Kasse scannt nicht? Bildschirmhelligkeit im Kontrollzentrum hochdrehen.</p>
+      ${card.front || card.back ? `<div class="section-title" style="margin:14px 20px 6px">Fotos</div><div class="photos">
+        ${card.front ? `<img src="${card.front}" data-view="front" alt="Vorderseite">` : ''}
+        ${card.back ? `<img src="${card.back}" data-view="back" alt="Rückseite">` : ''}</div>` : ''}
+      ${card.notes ? `<main><div class="section-title">Notizen</div><div class="group"><div class="row" style="white-space:pre-wrap">${esc(card.notes)}</div></div></main>` : ''}
+      <main>
+        <div class="section-title">Filialen</div>
+        <div class="group">
+          ${(card.stores || []).map((s, i) => `<div class="row"><span class="lbl">📍 ${esc(s.name)}</span><button class="link-btn" data-del-store="${i}" style="color:var(--danger);min-width:0">Entfernen</button></div>`).join('')}
+          <button class="row action" id="add-store">＋ Aktuellen Standort als Filiale merken</button>
+        </div>
+        <p class="hint">Öffnest du Kartenfach in einer gemerkten Filiale, geht diese Karte automatisch auf.</p>
+        <div class="group">
+          <button class="row action" id="fav">${card.favorite ? '☆ Nicht mehr oben anheften' : '★ Oben anheften'}</button>
+          <button class="row action" id="share">↗︎ Karte teilen (Familie, Freunde)</button>
+        </div>
+      </main>
+    </div>`;
+
+  const slot = $('#code-slot');
+  if (f.bcid && card.number) {
+    const box = document.createElement('div');
+    box.className = 'barcode-box ' + (f.linear ? 'linear' : (f.wide ? '' : 'square'));
+    const canvas = document.createElement('canvas');
+    box.appendChild(canvas);
+    if (drawBarcode(canvas, card.number, card.format, f.linear ? 3 : 6)) slot.appendChild(box);
+    else slot.innerHTML = `<div class="warn">⚠︎ Für diese Nummer kann kein ${esc(f.label)} erzeugt werden. Bitte unter „Bearbeiten“ den Barcode-Typ prüfen.</div>`;
+  } else if (card.front) {
+    slot.innerHTML = `<img src="${card.front}" alt="" style="width:100%;border-radius:12px" data-view="front">`;
+  }
+
+  $('#back').onclick = () => history.back();
+  $('#edit').onclick = () => openEditor(card);
+  $('#copy')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(card.number); toast('Nummer kopiert'); } catch (e) {}
+  });
+  app.querySelectorAll('[data-view]').forEach(img => (img.onclick = () => openViewer(card[img.dataset.view])));
+  app.querySelectorAll('[data-del-store]').forEach(b => (b.onclick = async () => {
+    card.stores.splice(+b.dataset.delStore, 1);
+    await saveCard(card); renderCard(card);
+  }));
+  $('#add-store').onclick = () => {
+    if (!navigator.geolocation) return toast('Standort wird hier nicht unterstützt.');
+    toast('Standort wird ermittelt …', 4000);
+    navigator.geolocation.getCurrentPosition(async pos => {
+      const name = `${card.name} – ${new Date().toLocaleDateString('de-DE')}`;
+      card.stores = card.stores || [];
+      card.stores.push({ lat: pos.coords.latitude, lon: pos.coords.longitude, name });
+      await saveCard(card); renderCard(card); toast('Filiale gemerkt 📍');
+    }, () => toast('Kein Standortzugriff. Bitte in den Einstellungen erlauben.', 3500),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  };
+  $('#fav').onclick = async () => { card.favorite = !card.favorite; await saveCard(card); renderCard(card); };
+  $('#share').onclick = () => shareCards([card]);
+  window.scrollTo(0, 0);
+}
+
+function formatNumber(n) {
+  return /^\d{9,}$/.test(n) ? n.replace(/(\d{4})(?=\d)/g, '$1 ') : n;
+}
+
+function openViewer(src) {
+  if (!src) return;
+  const v = document.createElement('div');
+  v.className = 'viewer';
+  v.innerHTML = `<img src="${src}" alt=""><button aria-label="Schließen">✕</button>`;
+  v.onclick = () => v.remove();
+  document.body.appendChild(v);
+}
+
+// ---------- Sheets ----------
+function openSheet({ title, left = 'Abbrechen', right = null, body, onRight, onClose }) {
+  const root = $('#sheet-root');
+  const back = document.createElement('div');
+  back.className = 'sheet-backdrop';
+  back.innerHTML = `<div class="sheet" role="dialog"><header>
+      <button class="link-btn" data-left>${esc(left)}</button><h2>${esc(title)}</h2>
+      ${right ? `<button class="link-btn bold" data-right style="text-align:right">${esc(right)}</button>` : '<span style="min-width:64px"></span>'}
+    </header><div class="body"></div></div>`;
+  const content = back.querySelector('.body');
+  if (typeof body === 'string') content.innerHTML = body; else content.appendChild(body);
+  const close = () => { back.remove(); onClose?.(); };
+  back.querySelector('[data-left]').onclick = close;
+  back.addEventListener('click', e => { if (e.target === back) close(); });
+  if (right) back.querySelector('[data-right]').onclick = () => onRight?.(close);
+  root.appendChild(back);
+  return { el: back, body: content, close, rightBtn: back.querySelector('[data-right]') };
+}
+
+function openAddMenu() {
+  const s = openSheet({ title: 'Hinzufügen', left: 'Schließen', body: `<div class="group menu">
+      <button class="row action" data-a="scan">📷 Barcode scannen</button>
+      <button class="row action" data-a="photo">🖼 Barcode aus Foto oder Screenshot</button>
+      <button class="row action" data-a="manual">⌨︎ Nummer eintippen</button>
+    </div><div class="group menu">
+      <button class="row action" data-a="bulk">🗂 Mehrere Karten aus Screenshots (z.&nbsp;B. Klarna)</button>
+      <button class="row action" data-a="receive">📥 Geteilte Karten empfangen (Link einfügen)</button>
+    </div>` });
+  s.body.querySelectorAll('[data-a]').forEach(b => (b.onclick = async () => {
+    const a = b.dataset.a; s.close();
+    if (a === 'manual') return openEditor(null);
+    if (a === 'bulk') return bulkImport();
+    if (a === 'receive') return openReceive();
+    if (a === 'scan') {
+      const code = await openScanner();
+      if (code) openEditor(null, { number: code.number, format: code.format });
+    }
+    if (a === 'photo') {
+      const [file] = await pickFiles();
+      if (!file) return;
+      toast('Barcode wird gesucht …');
+      const code = await detectInImage(file);
+      const front = await imageToDataURL(file);
+      if (!code) toast('Kein Barcode gefunden – das Foto wird als Karte gespeichert.', 3500);
+      openEditor(null, code ? { number: code.number, format: code.format, front } : { front, format: 'none' });
+    }
+  }));
+}
+
+function openSettingsMenu() {
+  const s = openSheet({ title: 'Einstellungen', left: 'Fertig', body: `
+    <div class="group">
+      <label class="row"><span class="lbl">In der Filiale Karte automatisch öffnen</span><input type="checkbox" class="switch" id="auto" ${settings.autoOpen ? 'checked' : ''}></label>
+      <label class="row"><span class="lbl">Als schmale Liste anzeigen</span><input type="checkbox" class="switch" id="listmode" ${settings.viewMode === 'list' ? 'checked' : ''}></label>
+    </div>
+    <div class="section-title">Teilen</div>
+    <div class="group">
+      <button class="row action" id="share-all">↗︎ Karten an Familie schicken …</button>
+      <button class="row action" id="receive">📥 Geteilte Karten empfangen</button>
+    </div>
+    <div class="section-title">Sicherung</div>
+    <div class="group">
+      <button class="row action" id="backup">💾 Sicherung exportieren (mit Fotos)</button>
+      <button class="row action" id="restore">📂 Sicherung laden</button>
+    </div>
+    <p class="hint" style="margin-top:-8px">Deine Karten liegen nur auf diesem iPhone. Exportiere ab und zu eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.0</p>` });
+  $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
+  $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
+  $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
+  $('#receive', s.body).onclick = () => { s.close(); openReceive(); };
+  $('#backup', s.body).onclick = exportBackup;
+  $('#restore', s.body).onclick = () => { s.close(); importBackupFile(); };
+}
+
+function openSharePicker() {
+  const body = document.createElement('div');
+  body.innerHTML = `<p class="hint" style="margin:0 6px 12px">Wähle die Karten aus. Du bekommst einen Link, den du per WhatsApp, Nachrichten oder AirDrop schickst. Fotos werden dabei nicht mitgeschickt.</p>
+    <div class="group">${sortedCards().map(c => `<label class="row"><input type="checkbox" class="switch" value="${c.id}" checked><span class="lbl">${esc(c.name)}</span></label>`).join('')}</div>`;
+  openSheet({ title: 'Karten teilen', right: 'Teilen', body, onRight: close => {
+    const ids = [...body.querySelectorAll('input:checked')].map(i => i.value);
+    close();
+    shareCards(state.cards.filter(c => ids.includes(c.id)));
+  } });
+}
+
+function openReceive() {
+  const body = document.createElement('div');
+  body.innerHTML = `<p class="hint" style="margin:0 6px 12px">Hat dir jemand Karten geschickt? Halte den Link gedrückt, wähle „Link kopieren“ und füge ihn hier ein.</p>
+    <div class="group"><div class="row"><textarea id="link" placeholder="Link hier einfügen"></textarea></div></div>
+    <button class="btn secondary" id="paste">Aus Zwischenablage einfügen</button>`;
+  const s = openSheet({ title: 'Karten empfangen', right: 'Weiter', body, onRight: async close => {
+    const code = extractImportCode($('#link', body).value);
+    if (!code) return toast('Das ist kein Kartenfach-Link.');
+    try { const cards = await decodeShare(code); close(); openImportReview(cards, { title: 'Karten übernehmen' }); }
+    catch (e) { toast('Der Link ist beschädigt oder unvollständig.'); }
+  } });
+  $('#paste', body).onclick = async () => {
+    try { $('#link', body).value = await navigator.clipboard.readText(); s.rightBtn.click(); }
+    catch (e) { toast('Bitte den Link manuell einfügen.'); }
+  };
+}
+
+// ---------- Bearbeiten ----------
+function openEditor(card, preset = {}) {
+  const isNew = !card;
+  const d = isNew ? newCard(preset) : { ...card, stores: [...(card.stores || [])] };
+  if (isNew && preset.number && !preset.color) d.color = '#0A84FF';
+  const body = document.createElement('div');
+
+  const render = () => {
+    const f = fmt(d.format);
+    body.innerHTML = `
+      <div class="group">
+        <div class="row"><input id="name" placeholder="Name, z. B. IKEA Family" value="${esc(d.name)}" style="font-weight:600"></div>
+        ${isNew ? `<div class="chips">${SUGGESTIONS.map(([n, c]) => `<button class="chip" data-sug="${esc(n)}" style="background:${c};color:${textColor(c)}">${esc(n)}</button>`).join('')}</div>` : ''}
+        <label class="row"><span class="lbl">Farbe</span><input type="color" id="color" value="${esc(d.color)}"></label>
+      </div>
+      <div class="section-title">Barcode</div>
+      <div class="group">
+        <button class="row action" id="scan">📷 Barcode mit Kamera scannen</button>
+        <button class="row action" id="fromphoto">🖼 Barcode aus Foto oder Screenshot lesen</button>
+        <div class="row"><input id="number" class="mono" placeholder="Kartennummer" value="${esc(d.number)}" autocapitalize="characters" autocorrect="off" spellcheck="false"></div>
+        <label class="row"><span class="lbl nowrap">Barcode-Typ</span><select id="format">
+          ${FORMATS.map(x => `<option value="${x.id}" ${x.id === d.format ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+        <div id="prev"></div>
+      </div>
+      <p class="hint">Am einfachsten: scannen. Nummer und Typ werden dann automatisch übernommen.</p>
+      <div class="section-title">Fotos der Karte</div>
+      <div class="group">
+        ${['front', 'back'].map(side => `<div class="row">
+          ${d[side] ? `<img class="thumb" src="${d[side]}" alt="">` : '<span class="thumb"></span>'}
+          <span class="lbl">${side === 'front' ? 'Vorderseite' : 'Rückseite'}</span>
+          <button class="link-btn" data-photo="${side}" style="min-width:0">${d[side] ? 'Ändern' : 'Hinzufügen'}</button>
+          ${d[side] ? `<button class="link-btn" data-rm="${side}" style="min-width:0;color:var(--danger)">✕</button>` : ''}
+        </div>`).join('')}
+      </div>
+      <div class="section-title">Notizen</div>
+      <div class="group"><div class="row"><textarea id="notes" placeholder="z. B. PIN, Kundennummer, Hinweise">${esc(d.notes)}</textarea></div></div>
+      ${!isNew ? '<button class="btn danger" id="delete">Karte löschen</button>' : ''}`;
+    updatePreview();
+    bind();
+  };
+
+  const updatePreview = () => {
+    const prev = $('#prev', body), f = fmt(d.format);
+    prev.innerHTML = '';
+    if (!d.number || !f.bcid) return;
+    const c = document.createElement('canvas');
+    if (drawBarcode(c, d.number, d.format, 2)) { const p = document.createElement('div'); p.className = 'preview'; p.appendChild(c); prev.appendChild(p); }
+    else prev.innerHTML = `<div class="row err">Mit dieser Nummer kann kein ${esc(f.label)} erzeugt werden.</div>`;
+  };
+
+  const sync = () => {
+    d.name = $('#name', body).value;
+    d.number = $('#number', body).value.trim();
+    d.format = $('#format', body).value;
+    d.color = $('#color', body).value;
+    d.notes = $('#notes', body).value;
+  };
+
+  const bind = () => {
+    $('#number', body).oninput = () => { d.number = $('#number', body).value.trim(); updatePreview(); };
+    $('#format', body).onchange = () => { d.format = $('#format', body).value; updatePreview(); };
+    $('#name', body).onchange = () => {
+      d.name = $('#name', body).value;
+      const c = suggestedColor(d.name); if (c && isNew) { d.color = c; $('#color', body).value = c; }
+    };
+    body.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => {
+      sync(); d.name = b.dataset.sug; d.color = suggestedColor(d.name) || d.color; render();
+    }));
+    $('#scan', body).onclick = async () => {
+      sync(); const code = await openScanner();
+      if (code) { d.number = code.number; d.format = code.format; render(); toast('Barcode erkannt ✓'); }
+    };
+    $('#fromphoto', body).onclick = async () => {
+      sync(); const [file] = await pickFiles(); if (!file) return;
+      toast('Barcode wird gesucht …');
+      const code = await detectInImage(file);
+      if (code) { d.number = code.number; d.format = code.format; if (!d.front) d.front = await imageToDataURL(file); render(); toast('Barcode erkannt ✓'); }
+      else toast('Kein Barcode gefunden. Versuche ein schärferes Bild oder tippe die Nummer ein.', 3500);
+    };
+    body.querySelectorAll('[data-photo]').forEach(b => (b.onclick = async () => {
+      sync(); const [file] = await pickFiles(); if (!file) return;
+      d[b.dataset.photo] = await imageToDataURL(file);
+      if (!d.number) { const code = await detectInImage(file); if (code) { d.number = code.number; d.format = code.format; toast('Barcode auf dem Foto erkannt ✓'); } }
+      render();
+    }));
+    body.querySelectorAll('[data-rm]').forEach(b => (b.onclick = () => { sync(); d[b.dataset.rm] = null; render(); }));
+    $('#delete', body)?.addEventListener('click', async () => {
+      if (!confirm(`„${d.name}“ wirklich löschen?`)) return;
+      await deleteCard(d.id); sheet.close(); history.replaceState(null, '', location.pathname); renderList();
+    });
+  };
+
+  const sheet = openSheet({ title: isNew ? 'Neue Karte' : 'Karte bearbeiten', right: 'Sichern', body, onRight: async close => {
+    sync();
+    if (!d.name.trim()) { toast('Bitte einen Namen eingeben.'); $('#name', body).focus(); return; }
+    d.name = d.name.trim();
+    await saveCard(d);
+    close();
+    if (isNew) { renderList(); toast('Karte gespeichert ✓'); }
+    else renderCard(d);
+  } });
+  render();
+}
+
+// ---------- Sammel-Import ----------
+async function bulkImport() {
+  const files = await pickFiles({ multiple: true });
+  if (!files.length) return;
+  const body = document.createElement('div');
+  body.innerHTML = `<div class="spinner"></div><p class="hint" style="text-align:center;margin:0" id="prog">0 von ${files.length} gelesen …</p>`;
+  const s = openSheet({ title: 'Screenshots lesen', body });
+  const cards = [];
+  for (const [i, file] of files.entries()) {
+    const code = await detectInImage(file);
+    const front = await imageToDataURL(file);
+    cards.push(newCard({ number: code?.number || '', format: code?.format || 'none', front, _noCode: !code }));
+    const p = $('#prog', body); if (p) p.textContent = `${i + 1} von ${files.length} gelesen …`;
+  }
+  s.close();
+  openImportReview(cards, { title: `${cards.length} Screenshots`, needNames: true });
+}
+
+function openImportReview(cards, { title, needNames = false }) {
+  const existing = new Set(state.cards.map(c => (c.number || '').trim()).filter(Boolean));
+  const items = cards.map(c => ({ card: c, include: !(c.number && existing.has(c.number.trim())), dup: !!(c.number && existing.has(c.number.trim())) }));
+  const body = document.createElement('div');
+  body.innerHTML = `
+    <p class="hint" style="margin:0 6px 12px">${needNames ? 'Gib jeder Karte einen Namen (z. B. „Payback“). Bilder ohne erkannten Barcode werden als Foto-Karte gespeichert.' : 'Prüfe die Karten und tippe auf „Übernehmen“.'}</p>
+    <datalist id="sug">${SUGGESTIONS.map(([n]) => `<option value="${esc(n)}">`).join('')}</datalist>
+    <div class="group">${items.map((it, i) => `
+      <div class="import-item">
+        <input type="checkbox" class="switch" data-inc="${i}" ${it.include ? 'checked' : ''}>
+        ${it.card.front ? `<img class="thumb" src="${it.card.front}" alt="">` : `<span class="thumb" style="background:${esc(it.card.color)}"></span>`}
+        <div class="fields">
+          <input data-name="${i}" list="sug" placeholder="Name der Karte" value="${esc(it.card.name)}">
+          <div class="meta">${it.card.number ? `${esc(fmt(it.card.format).label)} · <span class="mono">${esc(it.card.number)}</span>` : 'Kein Barcode erkannt – nur Foto'}
+            ${it.dup ? '<br><b>Schon vorhanden</b>' : ''}</div>
+        </div>
+      </div>`).join('')}</div>`;
+  openSheet({ title, right: 'Übernehmen', body, onRight: async close => {
+    let n = 0;
+    for (const [i, it] of items.entries()) {
+      if (!body.querySelector(`[data-inc="${i}"]`).checked) continue;
+      const card = it.card;
+      card.name = body.querySelector(`[data-name="${i}"]`).value.trim() || card.name || `Karte ${i + 1}`;
+      if (card._noCode) card.format = 'none';
+      delete card._noCode;
+      const c = suggestedColor(card.name); if (c && (card.color === '#0A84FF' || needNames)) card.color = c;
+      await saveCard(card); n++;
+    }
+    close(); renderList(); toast(`${n} Karte${n === 1 ? '' : 'n'} übernommen ✓`);
+  } });
+}
+
+// ---------- In der Filiale automatisch öffnen ----------
+function checkNearby() {
+  if (!navigator.geolocation || !state.cards.some(c => c.stores?.length)) return;
+  navigator.geolocation.getCurrentPosition(pos => {
+    const here = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+    state.here = here;
+    state.nearby = state.cards.filter(c => (c.stores || []).some(s => distance(here, s) < 200));
+    const onList = !history.state?.card && !$('.sheet-backdrop');
+    if (settings.autoOpen && !state.autoOpened && state.nearby.length === 1 && onList) {
+      state.autoOpened = true;
+      openCard(state.nearby[0].id);
+    } else if (onList) renderList();
+  }, () => {}, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+}
+
+// ---------- Start ----------
+window.addEventListener('popstate', () => {
+  const id = history.state?.card;
+  if (id) { const c = state.cards.find(x => x.id === id); if (c) return renderCard(c); }
+  renderList();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (history.state?.card) keepAwake(true);
+    state.autoOpened = false;
+    checkNearby();
+  }
+});
+
+async function handleIncomingLink() {
+  const code = extractImportCode(location.hash);
+  if (!code) return;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const cards = await decodeShare(code);
+    openImportReview(cards, { title: 'Geteilte Karten' });
+    if (isIOS() && !isStandalone()) {
+      toast('Nutzt du Kartenfach vom Home-Bildschirm? Dann dort „Karten empfangen“ wählen und den Link einfügen.', 6000);
+    }
+  } catch (e) { toast('Der Link ist beschädigt oder unvollständig.'); }
+}
+
+(async function start() {
+  try {
+    await db.open();
+    state.cards = await db.all();
+  } catch (e) {
+    $('#app').innerHTML = '<div class="empty"><h3>Speicher nicht verfügbar</h3><p>Bitte Kartenfach nicht im privaten Modus öffnen.</p></div>';
+    return;
+  }
+  navigator.storage?.persist?.();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  history.replaceState(null, '', location.pathname + location.hash);
+  renderList();
+  await handleIncomingLink();
+  checkNearby();
+})();
