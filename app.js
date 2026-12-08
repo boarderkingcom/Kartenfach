@@ -4,14 +4,14 @@
 
 // ---------- Barcode-Formate ----------
 const FORMATS = [
-  { id: 'code128', label: 'Code 128', bcid: 'code128', linear: true },
-  { id: 'ean13', label: 'EAN-13', bcid: 'ean13', linear: true },
-  { id: 'ean8', label: 'EAN-8', bcid: 'ean8', linear: true },
-  { id: 'upca', label: 'UPC-A', bcid: 'upca', linear: true },
-  { id: 'upce', label: 'UPC-E', bcid: 'upce', linear: true },
+  { id: 'code128', label: 'Code 128 (Buchstaben & Zahlen, jede Länge)', bcid: 'code128', linear: true },
+  { id: 'ean13', label: 'EAN-13 (13 Ziffern)', bcid: 'ean13', linear: true },
+  { id: 'ean8', label: 'EAN-8 (8 Ziffern)', bcid: 'ean8', linear: true },
+  { id: 'upca', label: 'UPC-A (12 Ziffern)', bcid: 'upca', linear: true },
+  { id: 'upce', label: 'UPC-E (8 Ziffern, kurz)', bcid: 'upce', linear: true },
   { id: 'code39', label: 'Code 39', bcid: 'code39', linear: true },
   { id: 'code93', label: 'Code 93', bcid: 'code93', linear: true },
-  { id: 'itf', label: 'ITF (2 aus 5)', bcid: 'interleaved2of5', linear: true },
+  { id: 'itf', label: 'ITF / 2 aus 5 (gerade Ziffernzahl)', bcid: 'interleaved2of5', linear: true },
   { id: 'codabar', label: 'Codabar', bcid: 'rationalizedCodabar', linear: true },
   { id: 'qr', label: 'QR-Code', bcid: 'qrcode', linear: false },
   { id: 'datamatrix', label: 'Data Matrix', bcid: 'datamatrix', linear: false },
@@ -20,6 +20,15 @@ const FORMATS = [
   { id: 'none', label: 'Kein Barcode (nur Nummer/Foto)' }
 ];
 const fmt = id => FORMATS.find(f => f.id === id) || FORMATS[0];
+
+/** Schlägt anhand der Nummer den wahrscheinlichsten Barcode-Typ vor. */
+function guessFormat(number) {
+  const n = (number || '').replace(/[\s-]/g, '');
+  if (/^\d{13}$/.test(n)) return 'ean13';
+  if (/^\d{12}$/.test(n)) return 'upca';
+  if (/^\d{8}$/.test(n)) return 'ean8';
+  return 'code128';
+}
 
 const SUGGESTIONS = [
   ['Payback', '#0046AA'], ['DeutschlandCard', '#E3000F'], ['IKEA Family', '#0058A3'],
@@ -568,7 +577,7 @@ function openSettingsMenu() {
       <button class="row action" id="restore">📂 Sicherung laden</button>
     </div>
     <p class="hint" style="margin-top:-8px">Deine Karten liegen nur auf diesem iPhone. Exportiere ab und zu eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
-    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.1</p>` });
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.2</p>` });
   $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
   $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
   $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
@@ -611,6 +620,8 @@ function openEditor(card, preset = {}) {
   const d = isNew ? newCard(preset) : { ...card, stores: [...(card.stores || [])] };
   if (isNew && preset.number && !preset.color) d.color = '#0A84FF';
   const body = document.createElement('div');
+  // Bei Scan/Foto ist der Typ bekannt; beim Eintippen wird er automatisch vorgeschlagen.
+  let formatTouched = !!preset.format || !isNew;
 
   const render = () => {
     const f = fmt(d.format);
@@ -652,7 +663,11 @@ function openEditor(card, preset = {}) {
     if (!d.number || !f.bcid) return;
     const c = document.createElement('canvas');
     if (drawBarcode(c, d.number, d.format, 2)) { const p = document.createElement('div'); p.className = 'preview'; p.appendChild(c); prev.appendChild(p); }
-    else prev.innerHTML = `<div class="row err">Mit dieser Nummer kann kein ${esc(f.label)} erzeugt werden.</div>`;
+    else {
+      prev.innerHTML = `<div class="row err"><span class="lbl">Diese Nummer passt nicht zu ${esc(f.label)}.</span>
+        <button class="link-btn" id="use128" style="min-width:0">Code 128 nehmen</button></div>`;
+      $('#use128', body).onclick = () => { formatTouched = true; d.format = 'code128'; $('#format', body).value = 'code128'; updatePreview(); };
+    }
   };
 
   const sync = () => {
@@ -664,8 +679,12 @@ function openEditor(card, preset = {}) {
   };
 
   const bind = () => {
-    $('#number', body).oninput = () => { d.number = $('#number', body).value.trim(); updatePreview(); };
-    $('#format', body).onchange = () => { d.format = $('#format', body).value; updatePreview(); };
+    $('#number', body).oninput = () => {
+      d.number = $('#number', body).value.trim();
+      if (!formatTouched) { d.format = guessFormat(d.number); $('#format', body).value = d.format; }
+      updatePreview();
+    };
+    $('#format', body).onchange = () => { formatTouched = true; d.format = $('#format', body).value; updatePreview(); };
     $('#name', body).onchange = () => {
       d.name = $('#name', body).value;
       const c = suggestedColor(d.name); if (c && isNew) { d.color = c; $('#color', body).value = c; }
@@ -675,19 +694,19 @@ function openEditor(card, preset = {}) {
     }));
     $('#scan', body).onclick = async () => {
       sync(); const code = await openScanner();
-      if (code) { d.number = code.number; d.format = code.format; render(); toast('Barcode erkannt ✓'); }
+      if (code) { d.number = code.number; d.format = code.format; formatTouched = true; render(); toast('Barcode erkannt ✓'); }
     };
     $('#fromphoto', body).onclick = async () => {
       sync(); const [file] = await pickFiles(); if (!file) return;
       toast('Barcode wird gesucht …');
       const code = await detectInImage(file);
-      if (code) { d.number = code.number; d.format = code.format; if (!d.front) d.front = await imageToDataURL(file); render(); toast('Barcode erkannt ✓'); }
+      if (code) { d.number = code.number; d.format = code.format; formatTouched = true; if (!d.front) d.front = await imageToDataURL(file); render(); toast('Barcode erkannt ✓'); }
       else toast('Kein Barcode gefunden. Versuche ein schärferes Bild oder tippe die Nummer ein.', 3500);
     };
     body.querySelectorAll('[data-photo]').forEach(b => (b.onclick = async () => {
       sync(); const [file] = await pickFiles(); if (!file) return;
       d[b.dataset.photo] = await imageToDataURL(file);
-      if (!d.number) { const code = await detectInImage(file); if (code) { d.number = code.number; d.format = code.format; toast('Barcode auf dem Foto erkannt ✓'); } }
+      if (!d.number) { const code = await detectInImage(file); if (code) { d.number = code.number; d.format = code.format; formatTouched = true; toast('Barcode auf dem Foto erkannt ✓'); } }
       render();
     }));
     body.querySelectorAll('[data-rm]').forEach(b => (b.onclick = () => { sync(); d[b.dataset.rm] = null; render(); }));
