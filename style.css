@@ -121,3 +121,9 @@ main { padding: 8px 16px 24px; }
 .import-code.preview { border-radius: 8px; padding: 6px; }
 .import-code.preview canvas { max-height: 70px; }
 .import-code.err { color: #c46a00; font-size: 13px; }
+
+/* VIP-Kennzeichen und Wischgesten */
+.vip { display: inline-block; background: #ffcc00; color: #000; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 6px; letter-spacing: .5px; vertical-align: middle; }
+.tile { touch-action: pan-y; will-change: transform; }
+.tile[data-hint="vip"] { box-shadow: 0 0 0 3px #ffcc00, 0 2px 6px rgba(0,0,0,.15); }
+.tile[data-hint="remove"] { box-shadow: 0 0 0 3px var(--danger), 0 2px 6px rgba(0,0,0,.15); opacity: .85; }

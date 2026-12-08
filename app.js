@@ -526,27 +526,29 @@ async function keepAwake(on) {
   } catch (e) {}
 }
 
+const activeCards = () => state.cards.filter(c => !c.archived);
+
 function sortedCards() {
   const q = state.search.trim().toLowerCase();
-  return state.cards
+  return activeCards()
     .filter(c => !q || c.name.toLowerCase().includes(q) || (c.number || '').toLowerCase().includes(q) || (c.label || '').replace(/\s/g, '').toLowerCase().includes(q.replace(/\s/g, '')))
     .sort((a, b) => a.name.localeCompare(b.name, 'de', { sensitivity: 'base' }));
 }
 
-/** Oben: angeheftete Karten, dann die meistgenutzten – zusammen höchstens 4. */
+/** Oben: VIP-Karten (immer), dann die meistgenutzten – zusammen mindestens 4 Plätze. */
 function topCards() {
-  const pinned = state.cards.filter(c => c.favorite)
+  const vip = activeCards().filter(c => c.favorite)
     .sort((a, b) => (b.useCount - a.useCount) || a.name.localeCompare(b.name, 'de'));
-  const used = state.cards.filter(c => !c.favorite && c.useCount > 0)
+  const used = activeCards().filter(c => !c.favorite && c.useCount > 0)
     .sort((a, b) => (b.useCount - a.useCount) || (b.lastUsed - a.lastUsed));
-  return [...pinned, ...used].slice(0, 4);
+  return [...vip, ...used].slice(0, Math.max(4, vip.length));
 }
 
 function tileHTML(c) {
   const photo = c.front && fmt(c.format).id === 'none';
   const style = photo ? `background-image:url('${c.front}');color:#fff` : `background:${esc(c.color)};color:${textColor(c.color)}`;
-  const badges = (c.favorite ? '★' : '') + (c.stores?.length ? ' 📍' : '');
-  return `<button class="tile${photo ? ' photo' : ''}" data-open="${c.id}" style="${style}">
+  const badges = (c.favorite ? '<span class="vip">VIP</span>' : '') + (c.stores?.length ? ' 📍' : '');
+  return `<button class="tile${photo ? ' photo' : ''}" data-open="${c.id}" data-swipe="${c.id}" style="${style}">
     <span class="badges">${badges}</span><span class="name">${esc(c.name)}</span></button>`;
 }
 
@@ -554,7 +556,9 @@ function renderList() {
   keepAwake(false);
   const app = $('#app');
   const cards = sortedCards();
-  const top = !state.search && state.cards.length > 4 ? topCards() : [];
+  const active = activeCards();
+  const archivedCount = state.cards.length - active.length;
+  const top = !state.search && (active.length > 4 || active.some(c => c.favorite)) ? topCards() : [];
   const showInstall = isIOS() && !isStandalone() && !settings.hideInstall;
   app.innerHTML = `
     <header class="top">
@@ -563,14 +567,16 @@ function renderList() {
         <button class="icon-btn" id="menu" aria-label="Menü">⚙︎</button>
         <button class="icon-btn filled" id="add" aria-label="Karte hinzufügen">+</button>
       </div>
-      ${state.cards.length ? `<input class="search" id="search" type="search" placeholder="Karte suchen" value="${esc(state.search)}" autocomplete="off">` : ''}
+      ${active.length ? `<input class="search" id="search" type="search" placeholder="Karte suchen" value="${esc(state.search)}" autocomplete="off">` : ''}
     </header>
     <main>
       ${showInstall ? `<div class="group"><div class="row"><span class="lbl" style="font-size:15px">📲 <b>Auf den Home-Bildschirm legen:</b> unten auf <b>Teilen</b> tippen, dann <b>„Zum Home-Bildschirm“</b>. Dann startet Kartenfach wie eine App.</span><button class="link-btn" id="hide-install">OK</button></div></div>` : ''}
       ${state.nearby.length && !state.search ? `<div class="near"><div class="label">📍 Du bist gerade hier</div><div class="grid list">${state.nearby.map(tileHTML).join('')}</div></div>` : ''}
-      ${top.length ? `<div class="section-title">Meistgenutzt</div><div class="grid ${settings.viewMode === 'list' ? 'list' : 'top4'}" style="margin-bottom:16px">${top.map(tileHTML).join('')}</div>` : ''}
-      ${state.cards.length ? `${top.length ? '<div class="section-title">Alle Karten (A–Z)</div>' : ''}<div class="grid ${settings.viewMode === 'list' ? 'list' : ''}">${cards.map(tileHTML).join('')}</div>
-        ${!cards.length ? '<p class="empty">Keine Karte gefunden.</p>' : ''}` : `
+      ${top.length ? `<div class="section-title">${top.some(c => c.favorite) ? 'VIP & meistgenutzt' : 'Meistgenutzt'}</div><div class="grid ${settings.viewMode === 'list' ? 'list' : 'top4'}" style="margin-bottom:16px">${top.map(tileHTML).join('')}</div>` : ''}
+      ${active.length ? `${top.length ? '<div class="section-title">Alle Karten (A–Z)</div>' : ''}<div class="grid ${settings.viewMode === 'list' ? 'list' : ''}">${cards.map(tileHTML).join('')}</div>
+        ${!cards.length ? '<p class="empty">Keine Karte gefunden.</p>' : ''}
+        <p class="tip" style="margin-top:18px">Tipp: Karte nach <b>links</b> wischen = VIP oben fixieren · nach <b>rechts</b> = archivieren oder löschen</p>
+        ${archivedCount ? `<button class="btn secondary" id="open-archive" style="margin-top:14px">🗄 Archiv (${archivedCount})</button>` : ''}` : `
         <div class="empty"><div class="big">💳</div><h3>Noch keine Karten</h3>
           <p>Scanne den Barcode deiner Kundenkarte, lies ihn aus einem Foto oder tippe die Nummer ein.</p>
           <button class="btn primary" id="first">Erste Karte hinzufügen</button>
@@ -578,7 +584,11 @@ function renderList() {
         </div>`}
     </main>`;
 
-  app.querySelectorAll('[data-open]').forEach(b => (b.onclick = () => openCard(b.dataset.open)));
+  app.querySelectorAll('[data-open]').forEach(b => {
+    b.onclick = () => { if (!b._swiped) openCard(b.dataset.open); };
+    bindSwipe(b);
+  });
+  $('#open-archive')?.addEventListener('click', openArchive);
   $('#add').onclick = openAddMenu;
   $('#menu').onclick = openSettingsMenu;
   $('#first')?.addEventListener('click', () => openEditor(null));
@@ -591,6 +601,85 @@ function renderList() {
     renderList();
     const n = $('#search'); n.focus(); n.setSelectionRange(pos, pos);
   };
+}
+
+// ---------- Wischgesten ----------
+/** Links wischen: VIP an/aus. Rechts wischen: archivieren oder löschen. */
+function bindSwipe(el) {
+  let x0 = 0, y0 = 0, dx = 0, active = false, horizontal = null;
+  const reset = () => { el.style.transition = 'transform .2s'; el.style.transform = ''; el.removeAttribute('data-hint'); };
+  el.addEventListener('touchstart', e => {
+    const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; dx = 0; active = true; horizontal = null;
+    el._swiped = false; el.style.transition = 'none';
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (!active) return;
+    const t = e.touches[0]; dx = t.clientX - x0; const dy = t.clientY - y0;
+    if (horizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) horizontal = Math.abs(dx) > Math.abs(dy);
+    if (!horizontal) return;
+    e.preventDefault();
+    el.style.transform = `translateX(${Math.max(-110, Math.min(110, dx))}px)`;
+    el.setAttribute('data-hint', dx < -50 ? 'vip' : dx > 50 ? 'remove' : '');
+  }, { passive: false });
+  const end = () => {
+    if (!active) return; active = false;
+    const card = state.cards.find(c => c.id === el.dataset.swipe);
+    if (horizontal && Math.abs(dx) > 70 && card) {
+      el._swiped = true; setTimeout(() => (el._swiped = false), 400);
+      if (navigator.vibrate) navigator.vibrate(30);
+      reset();
+      if (dx < 0) toggleVip(card); else openRemoveSheet(card);
+    } else reset();
+  };
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', end);
+}
+
+async function toggleVip(card) {
+  card.favorite = !card.favorite;
+  await saveCard(card);
+  renderList();
+  toast(card.favorite ? `⭐ ${card.name} ist jetzt VIP und steht oben` : `${card.name} ist kein VIP mehr`);
+}
+
+function openRemoveSheet(card) {
+  const s = openSheet({ title: card.name, left: 'Abbrechen', body: `
+    <div class="group menu">
+      <button class="row action" data-r="archive">🗄 Archivieren <span style="color:var(--muted);font-size:14px;margin-left:auto">ausblenden, wiederherstellbar</span></button>
+      <button class="row action" data-r="delete" style="color:var(--danger)">🗑 Endgültig löschen</button>
+    </div>` });
+  s.body.querySelector('[data-r="archive"]').onclick = async () => {
+    card.archived = true; card.favorite = false; await saveCard(card); s.close(); renderList();
+    toast(`${card.name} archiviert – wiederherstellen unten unter „Archiv“`, 3500);
+  };
+  s.body.querySelector('[data-r="delete"]').onclick = async () => {
+    if (!confirm(`„${card.name}“ endgültig löschen? Das kann nicht rückgängig gemacht werden.`)) return;
+    await deleteCard(card.id); s.close(); renderList(); toast(`${card.name} gelöscht`);
+  };
+}
+
+function openArchive() {
+  const list = state.cards.filter(c => c.archived).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  const body = document.createElement('div');
+  const draw = () => {
+    const items = state.cards.filter(c => c.archived).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    body.innerHTML = items.length ? `<div class="group">${items.map(c => `<div class="row">
+        <span class="thumb" style="background:${esc(c.color)};width:46px;height:30px"></span>
+        <span class="lbl">${esc(c.name)}</span>
+        <button class="link-btn" data-restore="${c.id}" style="min-width:0">Zurückholen</button>
+        <button class="link-btn" data-del="${c.id}" style="min-width:0;color:var(--danger)">Löschen</button></div>`).join('')}</div>
+      <p class="hint">Archivierte Karten sind ausgeblendet, bleiben aber gespeichert.</p>` : '<p class="hint" style="margin:0 6px">Das Archiv ist leer.</p>';
+    body.querySelectorAll('[data-restore]').forEach(b => (b.onclick = async () => {
+      const c = state.cards.find(x => x.id === b.dataset.restore); c.archived = false; await saveCard(c); draw(); renderList(); toast(`${c.name} ist zurück`);
+    }));
+    body.querySelectorAll('[data-del]').forEach(b => (b.onclick = async () => {
+      const c = state.cards.find(x => x.id === b.dataset.del);
+      if (!confirm(`„${c.name}“ endgültig löschen?`)) return;
+      await deleteCard(c.id); draw(); renderList();
+    }));
+  };
+  draw();
+  openSheet({ title: `Archiv (${list.length})`, left: 'Fertig', body });
 }
 
 async function openCard(id, { push = true } = {}) {
@@ -616,7 +705,7 @@ function renderCard(card) {
         <button class="link-btn" id="edit" style="text-align:right">Bearbeiten</button>
       </div></header>
       <div class="face" style="background:${esc(card.color)};color:${fg}">
-        <div class="title">${esc(card.name)} ${card.favorite ? '★' : ''}</div>
+        <div class="title">${esc(card.name)} ${card.favorite ? '<span class="vip">VIP</span>' : ''}</div>
         <div id="code-slot" style="width:100%"></div>
         ${card.number ? `<div class="number">${esc(card.label || formatNumber(card.number))}</div>
           <button class="chip-btn" id="copy" style="color:${fg}">Nummer kopieren</button>` : ''}
@@ -634,8 +723,9 @@ function renderCard(card) {
         </div>
         <p class="hint">Öffnest du Kartenfach in einer gemerkten Filiale, geht diese Karte automatisch auf.</p>
         <div class="group">
-          <button class="row action" id="fav">${card.favorite ? '☆ Nicht mehr oben anheften' : '★ Oben anheften'}</button>
+          <button class="row action" id="fav">${card.favorite ? '☆ VIP entfernen' : '⭐ Als VIP oben fixieren'}</button>
           <button class="row action" id="share">↗︎ Karte teilen (Familie, Freunde)</button>
+          <button class="row action" id="archive">🗄 ${card.archived ? 'Aus dem Archiv zurückholen' : 'Archivieren'}</button>
         </div>
       </main>
     </div>`;
@@ -675,6 +765,11 @@ function renderCard(card) {
   };
   $('#fav').onclick = async () => { card.favorite = !card.favorite; await saveCard(card); renderCard(card); };
   $('#share').onclick = () => shareCards([card]);
+  $('#archive').onclick = async () => {
+    card.archived = !card.archived; if (card.archived) card.favorite = false;
+    await saveCard(card); toast(card.archived ? `${card.name} archiviert` : `${card.name} ist zurück`);
+    history.back();
+  };
   window.scrollTo(0, 0);
 }
 
@@ -752,18 +847,20 @@ function openSettingsMenu() {
       <button class="row action" id="share-all">↗︎ Karten an Familie schicken …</button>
       <button class="row action" id="receive">📥 Geteilte Karten empfangen</button>
     </div>
+    <div class="group"><button class="row action" id="archive-open">🗄 Archiv (${state.cards.filter(c => c.archived).length})</button></div>
     <div class="section-title">Sicherung</div>
     <div class="group">
       <button class="row action" id="backup">💾 Sicherung exportieren (mit Fotos)</button>
       <button class="row action" id="restore">📂 Sicherung laden</button>
     </div>
     <p class="hint" style="margin-top:-8px">Deine Karten liegen nur auf diesem iPhone. Exportiere ab und zu eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
-    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.5</p>` });
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.6</p>` });
   $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
   $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
   $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
   $('#receive', s.body).onclick = () => { s.close(); openReceive(); };
   $('#backup', s.body).onclick = exportBackup;
+  $('#archive-open', s.body).onclick = () => { s.close(); openArchive(); };
   $('#restore', s.body).onclick = () => { s.close(); importBackupFile(); };
 }
 
@@ -952,7 +1049,7 @@ function openImportReview(cards, { title, needNames = false }) {
   }
   const skippedHTML = skipped.length ? `<div class="group" style="margin-bottom:14px"><div class="row" style="display:block;font-size:15px">
       <b>${skipped.length} ${skipped.length === 1 ? 'Karte ist' : 'Karten sind'} schon vorhanden und ${skipped.length === 1 ? 'wird' : 'werden'} übersprungen:</b><br>
-      <span style="color:var(--muted)">${skipped.map(x => esc(x.existing.name || x.card.name || 'Karte')).join(', ')}</span></div></div>` : '';
+      <span style="color:var(--muted)">${skipped.map(x => esc(x.existing.name || x.card.name || 'Karte') + (x.existing.archived ? ' (im Archiv)' : '')).join(', ')}</span></div></div>` : '';
   if (!fresh.length) {
     openSheet({ title, left: 'OK', body: `${skippedHTML}<p class="hint" style="margin:0 6px">Es gibt keine neuen Karten zum Übernehmen.</p>` });
     return;
@@ -1019,7 +1116,7 @@ function checkNearby() {
   navigator.geolocation.getCurrentPosition(pos => {
     const here = { lat: pos.coords.latitude, lon: pos.coords.longitude };
     state.here = here;
-    state.nearby = state.cards.filter(c => (c.stores || []).some(s => distance(here, s) < 200));
+    state.nearby = activeCards().filter(c => (c.stores || []).some(s => distance(here, s) < 200));
     const onList = !history.state?.card && !$('.sheet-backdrop');
     if (settings.autoOpen && !state.autoOpened && state.nearby.length === 1 && onList) {
       state.autoOpened = true;

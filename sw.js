@@ -1,4 +1,4 @@
-const CACHE = 'kartenfach-v6';
+const CACHE = 'kartenfach-v7';
 const FILES = ['./', './index.html', './app.js', './style.css', './manifest.webmanifest',
   './vendor/bwip-js.min.js', './vendor/zxing.min.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
