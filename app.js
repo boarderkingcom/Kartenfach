@@ -758,7 +758,7 @@ function openSettingsMenu() {
       <button class="row action" id="restore">📂 Sicherung laden</button>
     </div>
     <p class="hint" style="margin-top:-8px">Deine Karten liegen nur auf diesem iPhone. Exportiere ab und zu eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
-    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.4</p>` });
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.5</p>` });
   $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
   $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
   $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
@@ -933,11 +933,34 @@ async function bulkImport() {
   openImportReview(cards, { title: `${cards.length} Screenshots`, needNames: true });
 }
 
+/** Vergleichsschlüssel: nur Buchstaben/Ziffern, ohne führende Nullen. */
+const cardKey = v => (v || '').replace(/[^a-z0-9]/gi, '').toUpperCase().replace(/^0+/, '');
+
+/** Findet eine bereits gespeicherte Karte mit gleicher Nummer (Barcode oder angezeigte Nummer). */
+function findExisting(card, pool = state.cards) {
+  const keys = [cardKey(card.number), cardKey(card.label)].filter(k => k.length >= 4);
+  if (!keys.length) return null;
+  return pool.find(c => [cardKey(c.number), cardKey(c.label)].some(k => k && keys.includes(k))) || null;
+}
+
 function openImportReview(cards, { title, needNames = false }) {
-  const existing = new Set(state.cards.map(c => (c.number || '').trim()).filter(Boolean));
-  const items = cards.map(c => ({ card: c, include: !(c.number && existing.has(c.number.trim())), dup: !!(c.number && existing.has(c.number.trim())) }));
+  // Schon vorhandene Karten (und doppelte Screenshots) überspringen
+  const skipped = [], fresh = [];
+  for (const c of cards) {
+    const hit = findExisting(c) || findExisting(c, fresh);
+    if (hit) skipped.push({ card: c, existing: hit }); else fresh.push(c);
+  }
+  const skippedHTML = skipped.length ? `<div class="group" style="margin-bottom:14px"><div class="row" style="display:block;font-size:15px">
+      <b>${skipped.length} ${skipped.length === 1 ? 'Karte ist' : 'Karten sind'} schon vorhanden und ${skipped.length === 1 ? 'wird' : 'werden'} übersprungen:</b><br>
+      <span style="color:var(--muted)">${skipped.map(x => esc(x.existing.name || x.card.name || 'Karte')).join(', ')}</span></div></div>` : '';
+  if (!fresh.length) {
+    openSheet({ title, left: 'OK', body: `${skippedHTML}<p class="hint" style="margin:0 6px">Es gibt keine neuen Karten zum Übernehmen.</p>` });
+    return;
+  }
+  cards = fresh;
+  const items = cards.map(c => ({ card: c, include: true, dup: false }));
   const body = document.createElement('div');
-  body.innerHTML = `
+  body.innerHTML = `${skippedHTML}
     <p class="hint" style="margin:0 6px 12px">${needNames ? 'Name, Nummer und Barcode-Typ wurden automatisch erkannt. Bitte kurz prüfen und bei Bedarf korrigieren.' : 'Prüfe die Karten und tippe auf „Übernehmen“.'}</p>
     <datalist id="sug">${SUGGESTIONS.map(([n]) => `<option value="${esc(n)}">`).join('')}</datalist>
     <div class="group">${items.map((it, i) => `
@@ -985,7 +1008,8 @@ function openImportReview(cards, { title, needNames = false }) {
       if (!card.color || card.color === '#0A84FF') { const c = suggestedColor(card.name); if (c) card.color = c; }
       await saveCard(card); n++;
     }
-    close(); renderList(); toast(`${n} Karte${n === 1 ? '' : 'n'} übernommen ✓`);
+    close(); renderList();
+    toast(`${n} Karte${n === 1 ? '' : 'n'} übernommen ✓` + (skipped.length ? ` · ${skipped.length} schon vorhanden, übersprungen` : ''), 3500);
   } });
 }
 
