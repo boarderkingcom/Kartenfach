@@ -30,6 +30,8 @@ header.top { position: sticky; top: 0; z-index: 5; padding: calc(var(--safe-top)
 main { padding: 8px 16px 24px; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .grid.list { grid-template-columns: 1fr; gap: 8px; }
+.grid.top4 { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.grid.top4 .tile .name { font-size: 12px; }
 .tile { position: relative; aspect-ratio: 1.586; border-radius: 12px; overflow: hidden; padding: 8px; text-align: left;
   display: flex; align-items: flex-end; box-shadow: 0 2px 6px rgba(0,0,0,.15); background-size: cover; background-position: center; }
 .tile .name { font-weight: 700; font-size: 13px; line-height: 1.15; word-break: break-word; position: relative; }

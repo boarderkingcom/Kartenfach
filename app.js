@@ -341,7 +341,16 @@ function sortedCards() {
   const q = state.search.trim().toLowerCase();
   return state.cards
     .filter(c => !q || c.name.toLowerCase().includes(q) || (c.number || '').toLowerCase().includes(q))
-    .sort((a, b) => (b.favorite - a.favorite) || (b.useCount - a.useCount) || (b.lastUsed - a.lastUsed) || a.name.localeCompare(b.name, 'de'));
+    .sort((a, b) => a.name.localeCompare(b.name, 'de', { sensitivity: 'base' }));
+}
+
+/** Oben: angeheftete Karten, dann die meistgenutzten – zusammen höchstens 4. */
+function topCards() {
+  const pinned = state.cards.filter(c => c.favorite)
+    .sort((a, b) => (b.useCount - a.useCount) || a.name.localeCompare(b.name, 'de'));
+  const used = state.cards.filter(c => !c.favorite && c.useCount > 0)
+    .sort((a, b) => (b.useCount - a.useCount) || (b.lastUsed - a.lastUsed));
+  return [...pinned, ...used].slice(0, 4);
 }
 
 function tileHTML(c) {
@@ -356,6 +365,7 @@ function renderList() {
   keepAwake(false);
   const app = $('#app');
   const cards = sortedCards();
+  const top = !state.search && state.cards.length > 4 ? topCards() : [];
   const showInstall = isIOS() && !isStandalone() && !settings.hideInstall;
   app.innerHTML = `
     <header class="top">
@@ -369,7 +379,8 @@ function renderList() {
     <main>
       ${showInstall ? `<div class="group"><div class="row"><span class="lbl" style="font-size:15px">📲 <b>Auf den Home-Bildschirm legen:</b> unten auf <b>Teilen</b> tippen, dann <b>„Zum Home-Bildschirm“</b>. Dann startet Kartenfach wie eine App.</span><button class="link-btn" id="hide-install">OK</button></div></div>` : ''}
       ${state.nearby.length && !state.search ? `<div class="near"><div class="label">📍 Du bist gerade hier</div><div class="grid list">${state.nearby.map(tileHTML).join('')}</div></div>` : ''}
-      ${state.cards.length ? `<div class="grid ${settings.viewMode === 'list' ? 'list' : ''}">${cards.map(tileHTML).join('')}</div>
+      ${top.length ? `<div class="section-title">Meistgenutzt</div><div class="grid ${settings.viewMode === 'list' ? 'list' : 'top4'}" style="margin-bottom:16px">${top.map(tileHTML).join('')}</div>` : ''}
+      ${state.cards.length ? `${top.length ? '<div class="section-title">Alle Karten (A–Z)</div>' : ''}<div class="grid ${settings.viewMode === 'list' ? 'list' : ''}">${cards.map(tileHTML).join('')}</div>
         ${!cards.length ? '<p class="empty">Keine Karte gefunden.</p>' : ''}` : `
         <div class="empty"><div class="big">💳</div><h3>Noch keine Karten</h3>
           <p>Scanne den Barcode deiner Kundenkarte, lies ihn aus einem Foto oder tippe die Nummer ein.</p>
@@ -557,7 +568,7 @@ function openSettingsMenu() {
       <button class="row action" id="restore">📂 Sicherung laden</button>
     </div>
     <p class="hint" style="margin-top:-8px">Deine Karten liegen nur auf diesem iPhone. Exportiere ab und zu eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
-    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.0</p>` });
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.1</p>` });
   $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
   $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
   $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
