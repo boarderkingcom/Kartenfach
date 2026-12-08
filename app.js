@@ -39,16 +39,48 @@ const SUGGESTIONS = [
 // Bekannte Karten für die Namenserkennung in Screenshots: [Anzeigename, Farbe, Suchmuster]
 const BRANDS = [
   ...SUGGESTIONS.map(([n, c]) => [n, c]),
-  ['Penny', '#CD1719'], ['Netto', '#FFE500'], ['Aldi', '#00005F'], ['Müller', '#F37021'],
-  ['Thalia', '#E2001A'], ['Tchibo', '#1E3A6E'], ['Galeria', '#1A1A1A'], ['Hornbach', '#F7941D'],
-  ['OBI', '#FF7E21'], ['Bauhaus', '#E30613'], ['toom', '#E2001A'], ['Globus', '#004B93'],
-  ['MediaMarkt', '#DF0000'], ['Saturn', '#F68B1F'], ['Deichmann', '#00843D'], ['Fressnapf', '#008A43'],
-  ['Das Futterhaus', '#E2001A'], ['Budni', '#1A3F8F'], ["denn's", '#7AB51D'], ['tegut', '#E30613'],
-  ['Intersport', '#003399'], ['SportScheck', '#E30613'], ['Breuninger', '#1A1A1A'], ['H&M', '#E50010'],
-  ['C&A', '#1A1A1A'], ['Esprit', '#1A1A1A'], ['Miles & More', '#0A1D3D'], ['BahnBonus', '#EC0016'],
-  ['Shell', '#FBCE07'], ['Aral', '#0055A4'], ['JET', '#FFDD00'], ['Hagebau', '#E30613'],
-  ['Netto Marken-Discount', '#FFE500'], ['Globetrotter', '#1B4524'], ['Hugendubel', '#E8362A'], ['LEGO', '#E3000B'], ['Louis', '#D52B1E'], ['Lidl', '#0050AA'], ['IKEA', '#0058A3'], ['Payback', '#0046AA']
+  // Katalog Deutschland & Österreich (Farbe nur als Vorschlag, lässt sich ändern)
+  ['Penny', '#CD1719'], ['Netto', '#FFE500'], ['Netto Marken-Discount', '#FFE500'], ['Aldi Nord', '#00005F'], ['Aldi Süd', '#00005F'], ['Aldi', '#00005F'],
+  ['Norma', '#E2001A'], ['Globus', '#004B93'], ['Marktkauf', '#1C4E9D'], ['famila', '#E30613'], ['Hit', '#E30613'],
+  ['tegut', '#E30613'], ['Müller', '#F37021'], ['Budni', '#1A3F8F'], ["denn's", '#7AB51D'], ['Basic', '#7AB51D'],
+  ['Thalia', '#E2001A'], ['Hugendubel', '#E8362A'], ['Weltbild', '#E2001A'], ['Tchibo', '#1E3A6E'], ['Galeria', '#1A1A1A'],
+  ['Breuninger', '#1A1A1A'], ['KaDeWe', '#1A1A1A'], ['Peek & Cloppenburg', '#1A1A1A'], ['Engelhorn', '#1A1A1A'],
+  ['H&M', '#E50010'], ['C&A', '#1A1A1A'], ['Esprit', '#1A1A1A'], ['s.Oliver', '#1A1A1A'], ['Tom Tailor', '#0A2240'],
+  ['Takko', '#E30613'], ['KiK', '#E30613'], ['NKD', '#E30613'], ["Ernsting's family", '#E4007C'], ['TK Maxx', '#C8102E'],
+  ['Depot', '#1A1A1A'], ['Butlers', '#B5121B'], ['Action', '#0050A0'], ['Woolworth', '#E30613'], ['TEDi', '#003F8A'],
+  ['Thomas Philipps', '#E30613'], ['Poco', '#E30613'], ['Roller', '#E30613'], ['Höffner', '#E30613'], ['XXXLutz', '#E30613'],
+  ['porta', '#E30613'], ['Möbel Kraft', '#E30613'], ['JYSK', '#143C8C'], ['Dehner', '#00843D'], ['Pflanzen-Kölle', '#00843D'],
+  ['OBI', '#FF7E21'], ['Bauhaus', '#E30613'], ['Hornbach', '#F7941D'], ['toom', '#E2001A'], ['Hagebau', '#E30613'],
+  ['Hellweg', '#0065A4'], ['Globus Baumarkt', '#004B93'], ['Fressnapf', '#008A43'], ['Das Futterhaus', '#E2001A'],
+  ['Deichmann', '#00843D'], ['Görtz', '#1A1A1A'], ['Snipes', '#1A1A1A'], ['Intersport', '#003399'], ['SportScheck', '#E30613'],
+  ['Sport 2000', '#E30613'], ['Globetrotter', '#1B4524'], ['Jack Wolfskin', '#F7A600'], ['Louis', '#D52B1E'], ['Polo Motorrad', '#E30613'],
+  ['MediaMarkt', '#DF0000'], ['Saturn', '#F68B1F'], ['Expert', '#E30613'], ['Euronics', '#003D7C'], ['Conrad', '#0072BC'],
+  ['Fielmann', '#1A1A1A'], ['Apollo', '#004B93'], ['Rituals', '#1A1A1A'], ['LEGO', '#E3000B'], ['Smyths Toys', '#003D7C'],
+  ['Miles & More', '#0A1D3D'], ['BahnBonus', '#EC0016'], ['Shell', '#FBCE07'], ['Aral', '#0055A4'], ['Esso', '#E30613'],
+  ['TotalEnergies', '#E30613'], ['JET', '#FFDD00'], ['HEM', '#E30613'], ['Starbucks', '#00704A'], ['Flaconi', '#1A1A1A'],
+  ['Lidl', '#0050AA'], ['IKEA', '#0058A3'], ['Payback', '#0046AA'],
+  // Österreich
+  ['jö Bonus Club', '#FFD200'], ['BILLA', '#FFE500'], ['BILLA PLUS', '#E30613'], ['BIPA', '#E4007C'], ['SPAR', '#E30613'],
+  ['INTERSPAR', '#E30613'], ['EUROSPAR', '#E30613'], ['Hofer', '#00005F'], ['Penny Österreich', '#CD1719'], ['MPREIS', '#E30613'],
+  ['Unimarkt', '#E30613'], ['Lagerhaus', '#00843D'], ['Libro', '#E30613'], ['Pagro', '#E30613'], ['Hervis', '#E30613'],
+  ['Hartlauer', '#E30613'], ['Möbelix', '#E30613'], ['kika', '#E30613'], ['Leiner', '#E30613'], ['Interio', '#1A1A1A'],
+  ['Humanic', '#1A1A1A'], ['Fussl', '#003D7C'], ['Kastner & Öhler', '#1A1A1A'], ['Gerngross', '#1A1A1A'], ['ÖAMTC', '#FFD200'],
+  ['OMV', '#004B93'], ['ÖBB Vorteilscard', '#E2002A'], ['Thalia Österreich', '#E2001A'], ['Zgonc', '#E30613'], ['Quester', '#E30613']
 ];
+/** Shop-Katalog ohne doppelte Einträge, für die Suche beim Hinzufügen. */
+const CATALOG = [...new Map(BRANDS.map(b => [b[0].toLowerCase(), b])).values()];
+const norm = t => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+function catalogMatches(q, max = 12) {
+  const n = norm(q);
+  if (!n) return SUGGESTIONS;
+  const starts = [], contains = [];
+  for (const b of CATALOG) {
+    const k = norm(b[0]);
+    if (k === n) continue;
+    if (k.startsWith(n)) starts.push(b); else if (k.includes(n)) contains.push(b);
+  }
+  return [...starts, ...contains].slice(0, max);
+}
 const suggestedColor = name => {
   const n = (name || '').trim().toLowerCase();
   if (!n) return null;
@@ -103,6 +135,10 @@ const settings = {
   set viewMode(v) { localStorage.setItem('kf.view', v); },
   get autoOpen() { return localStorage.getItem('kf.autoOpen') !== '0'; },
   set autoOpen(v) { localStorage.setItem('kf.autoOpen', v ? '1' : '0'); },
+  get lastBackup() { return +localStorage.getItem('kf.lastBackup') || 0; },
+  set lastBackup(v) { localStorage.setItem('kf.lastBackup', String(v)); },
+  get backupSnooze() { return +localStorage.getItem('kf.backupSnooze') || 0; },
+  set backupSnooze(v) { localStorage.setItem('kf.backupSnooze', String(v)); },
   get hideInstall() { return localStorage.getItem('kf.hideInstall') === '1'; },
   set hideInstall(v) { localStorage.setItem('kf.hideInstall', v ? '1' : '0'); }
 };
@@ -397,7 +433,7 @@ async function analyzeScreenshot(file) {
 }
 
 /** Kamera-Scanner im Vollbild. */
-function openScanner() {
+function openScanner(hint = 'Barcode in den Rahmen halten') {
   return new Promise(resolve => {
     if (!ZX || !navigator.mediaDevices?.getUserMedia) {
       toast('Kamera-Scanner wird hier nicht unterstützt.');
@@ -406,7 +442,7 @@ function openScanner() {
     const el = document.createElement('div');
     el.className = 'scanner';
     el.innerHTML = `<video playsinline muted autoplay></video><div class="frame"></div>
-      <div class="bar"><div>Barcode in den Rahmen halten</div><button type="button">Abbrechen</button></div>`;
+      <div class="bar"><div>${esc(hint)}</div><button type="button">Abbrechen</button></div>`;
     document.body.appendChild(el);
     const reader = makeReader();
     let done = false;
@@ -484,6 +520,41 @@ async function shareCards(cards) {
   toast('Link kopiert – jetzt in WhatsApp oder Nachrichten einfügen.', 3000);
 }
 
+/** Zeigt Karten als QR-Code, den ein anderes Handy mit Kartenfach scannt.
+    Viele Karten werden auf mehrere QR-Codes verteilt, damit die Kamera sie sicher lesen kann. */
+async function showShareQR(cards) {
+  if (!cards.length) return toast('Keine Karten ausgewählt.');
+  const base = location.origin + location.pathname + '#import=';
+  const parts = [];
+  let cur = [];
+  for (const c of cards) {
+    const test = [...cur, c];
+    if (cur.length && (base + await encodeShare(test)).length > 900) { parts.push(cur); cur = [c]; }
+    else cur = test;
+  }
+  if (cur.length) parts.push(cur);
+  const urls = await Promise.all(parts.map(async p => base + await encodeShare(p)));
+  const body = document.createElement('div');
+  let i = 0;
+  const draw = () => {
+    const canvas = document.createElement('canvas');
+    try { bwipjs.toCanvas(canvas, { bcid: 'qrcode', text: urls[i], scale: 4, eclevel: 'L', paddingwidth: 2, paddingheight: 2 }); }
+    catch (e) { body.innerHTML = '<p class="hint" style="margin:0 6px">Dieser QR-Code konnte nicht erstellt werden. Bitte als Link schicken.</p>'; return; }
+    const n = parts[i].length;
+    body.innerHTML = `<div class="qr-box"></div>
+      <p class="hint" style="margin:14px 6px 6px;text-align:center">${parts.length > 1 ? `<b>QR-Code ${i + 1} von ${parts.length}</b> · ` : ''}${n === 1 ? esc(parts[i][0].name) : n + ' Karten'}</p>
+      ${parts.length > 1 ? `<div style="display:flex;gap:10px"><button class="btn secondary" id="qr-prev" ${i === 0 ? 'disabled' : ''}>‹ Zurück</button><button class="btn primary" id="qr-next" ${i === parts.length - 1 ? 'disabled' : ''}>Nächster ›</button></div>
+        <p class="hint" style="margin:10px 6px 0">Nach jedem Übernehmen auf dem anderen Handy erneut „QR-Code scannen“ wählen und hier „Nächster“ tippen.</p>` : ''}
+      <p class="hint" style="margin:12px 6px 0">Auf dem anderen iPhone: <b>Kartenfach öffnen → ＋ → Karten empfangen → QR-Code scannen</b>.</p>`;
+    body.querySelector('.qr-box').appendChild(canvas);
+    $('#qr-prev', body)?.addEventListener('click', () => { i--; draw(); });
+    $('#qr-next', body)?.addEventListener('click', () => { i++; draw(); });
+  };
+  draw();
+  keepAwake(true);
+  openSheet({ title: 'Per QR-Code übertragen', left: 'Fertig', body, onClose: () => { if (!history.state?.card) keepAwake(false); } });
+}
+
 function extractImportCode(text) {
   const m = /#import=([A-Za-z0-9_-]+)/.exec(text || '');
   return m ? m[1] : null;
@@ -495,12 +566,35 @@ async function exportBackup() {
   const name = `Kartenfach-Sicherung-${new Date().toISOString().slice(0, 10)}.json`;
   const file = new File([blob], name, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: 'Kartenfach-Sicherung' }); return; }
+    try { await navigator.share({ files: [file], title: 'Kartenfach-Sicherung' }); backupDone(); return; }
     catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  backupDone();
+}
+
+function backupDone() {
+  settings.lastBackup = Date.now();
+  toast('Sicherung erstellt ✓');
+  if (!history.state?.card && !$('.sheet-backdrop')) renderList();
+}
+
+const DAY = 864e5;
+/** Monatliche Erinnerung: 30 Tage nach der letzten Sicherung (bzw. der ersten Karte), „Später“ = 7 Tage Ruhe. */
+function backupDue() {
+  const cards = state.cards;
+  if (!cards.length) return false;
+  const ref = settings.lastBackup || Math.min(...cards.map(c => c.createdAt || Date.now()));
+  if (Date.now() - ref < 30 * DAY) return false;
+  return Date.now() - settings.backupSnooze > 7 * DAY;
+}
+function lastBackupText() {
+  const t = settings.lastBackup;
+  if (!t) return 'noch nie';
+  const d = Math.floor((Date.now() - t) / DAY);
+  return d === 0 ? 'heute' : d === 1 ? 'gestern' : `vor ${d} Tagen`;
 }
 
 function importBackupFile() {
@@ -544,6 +638,22 @@ function topCards() {
   return [...vip, ...used].slice(0, Math.max(4, vip.length));
 }
 
+/** Karte im Wallet-Stapel: oben Name, unten Nummer – im Stapel sieht man nur den Kopf. */
+function walletCardHTML(c) {
+  const photo = c.front && fmt(c.format).id === 'none';
+  const fg = photo ? '#fff' : textColor(c.color);
+  const style = photo ? `background-image:linear-gradient(rgba(0,0,0,.35),transparent 40%,rgba(0,0,0,.45)),url('${c.front}');color:#fff`
+    : `background-color:${esc(c.color)};color:${fg}`;
+  const right = (c.favorite ? '<span class="vip">VIP</span>' : '') + (c.stores?.length ? '<span class="pin">📍</span>' : '');
+  const num = c.label || (c.number ? formatNumber(c.number) : '');
+  return `<button class="wcard${photo ? ' photo' : ''}" data-open="${c.id}" data-swipe="${c.id}" style="${style}">
+    <span class="whead"><span class="name">${esc(c.name)}</span><span class="wright">${right}</span></span>
+    <span class="wfoot">${esc(num)}</span></button>`;
+}
+const cardsHTML = (list, extra = '') => settings.viewMode === 'list'
+  ? `<div class="grid list" ${extra}>${list.map(tileHTML).join('')}</div>`
+  : `<div class="stack" ${extra}>${list.map(walletCardHTML).join('')}</div>`;
+
 function tileHTML(c) {
   const photo = c.front && fmt(c.format).id === 'none';
   const style = photo ? `background-image:url('${c.front}');color:#fff` : `background:${esc(c.color)};color:${textColor(c.color)}`;
@@ -571,9 +681,13 @@ function renderList() {
     </header>
     <main>
       ${showInstall ? `<div class="group"><div class="row"><span class="lbl" style="font-size:15px">📲 <b>Auf den Home-Bildschirm legen:</b> unten auf <b>Teilen</b> tippen, dann <b>„Zum Home-Bildschirm“</b>. Dann startet Kartenfach wie eine App.</span><button class="link-btn" id="hide-install">OK</button></div></div>` : ''}
-      ${state.nearby.length && !state.search ? `<div class="near"><div class="label">📍 Du bist gerade hier</div><div class="grid list">${state.nearby.map(tileHTML).join('')}</div></div>` : ''}
-      ${top.length ? `<div class="section-title">${top.some(c => c.favorite) ? 'VIP & meistgenutzt' : 'Meistgenutzt'}</div><div class="grid ${settings.viewMode === 'list' ? 'list' : 'top4'}" style="margin-bottom:16px">${top.map(tileHTML).join('')}</div>` : ''}
-      ${active.length ? `${top.length ? '<div class="section-title">Alle Karten (A–Z)</div>' : ''}<div class="grid ${settings.viewMode === 'list' ? 'list' : ''}">${cards.map(tileHTML).join('')}</div>
+      ${backupDue() ? `<div class="group banner"><div class="row" style="display:block">
+          <b>💾 Zeit für eine Sicherung</b><br><span style="color:var(--muted);font-size:15px">Letzte Sicherung: ${lastBackupText()}. Deine Karten liegen nur auf diesem iPhone. Speichere die Sicherung z.&nbsp;B. in iCloud Drive.</span>
+          <div style="display:flex;gap:10px;margin-top:10px"><button class="btn primary" id="backup-now" style="margin:0">Jetzt sichern</button><button class="btn secondary" id="backup-later" style="margin:0">Später</button></div>
+        </div></div>` : ''}
+      ${state.nearby.length && !state.search ? `<div class="near"><div class="section-title">📍 Du bist gerade hier</div>${cardsHTML(state.nearby)}</div>` : ''}
+      ${top.length ? `<div class="section-title">${top.some(c => c.favorite) ? 'VIP & meistgenutzt' : 'Meistgenutzt'}</div>${cardsHTML(top, 'style="margin-bottom:18px"')}` : ''}
+      ${active.length ? `${top.length ? '<div class="section-title">Alle Karten (A–Z)</div>' : ''}${cardsHTML(cards)}
         ${!cards.length ? '<p class="empty">Keine Karte gefunden.</p>' : ''}
         <p class="tip" style="margin-top:18px">Tipp: Karte nach <b>links</b> wischen = VIP oben fixieren · nach <b>rechts</b> = archivieren oder löschen</p>
         ${archivedCount ? `<button class="btn secondary" id="open-archive" style="margin-top:14px">🗄 Archiv (${archivedCount})</button>` : ''}` : `
@@ -585,10 +699,12 @@ function renderList() {
     </main>`;
 
   app.querySelectorAll('[data-open]').forEach(b => {
-    b.onclick = () => { if (!b._swiped) openCard(b.dataset.open); };
+    b.onclick = () => { if (!b._swiped) openCard(b.dataset.open, { from: b }); };
     bindSwipe(b);
   });
   $('#open-archive')?.addEventListener('click', openArchive);
+  $('#backup-now')?.addEventListener('click', exportBackup);
+  $('#backup-later')?.addEventListener('click', () => { settings.backupSnooze = Date.now(); renderList(); toast('Ich erinnere dich in einer Woche wieder.'); });
   $('#add').onclick = openAddMenu;
   $('#menu').onclick = openSettingsMenu;
   $('#first')?.addEventListener('click', () => openEditor(null));
@@ -682,14 +798,28 @@ function openArchive() {
   openSheet({ title: `Archiv (${list.length})`, left: 'Fertig', body });
 }
 
-async function openCard(id, { push = true } = {}) {
+/** Weicher Übergang (Karte fliegt nach oben und klappt auf), wo der Browser es kann. */
+const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function morph(fromEl, update, toSelector) {
+  if (!document.startViewTransition || reduceMotion() || !fromEl) return update();
+  fromEl.style.viewTransitionName = 'kf-card';
+  const t = document.startViewTransition(() => {
+    fromEl.style.viewTransitionName = '';
+    update();
+    const to = toSelector && $(toSelector);
+    if (to) to.style.viewTransitionName = 'kf-card';
+  });
+  t.finished.finally(() => document.querySelectorAll('[style*="view-transition-name"]').forEach(e => (e.style.viewTransitionName = '')));
+}
+
+async function openCard(id, { push = true, from = null } = {}) {
   const card = state.cards.find(c => c.id === id);
   if (!card) return renderList();
   card.useCount = (card.useCount || 0) + 1;
   card.lastUsed = Date.now();
   saveCard(card);
   if (push) history.pushState({ card: id }, '', '#karte');
-  renderCard(card);
+  morph(from, () => renderCard(card), '.face');
 }
 
 function renderCard(card) {
@@ -704,7 +834,7 @@ function renderCard(card) {
         <h2></h2>
         <button class="link-btn" id="edit" style="text-align:right">Bearbeiten</button>
       </div></header>
-      <div class="face" style="background:${esc(card.color)};color:${fg}">
+      <div class="face" data-id="${card.id}" style="background-color:${esc(card.color)};color:${fg}">
         <div class="title">${esc(card.name)} ${card.favorite ? '<span class="vip">VIP</span>' : ''}</div>
         <div id="code-slot" style="width:100%"></div>
         ${card.number ? `<div class="number">${esc(card.label || formatNumber(card.number))}</div>
@@ -725,22 +855,14 @@ function renderCard(card) {
         <div class="group">
           <button class="row action" id="fav">${card.favorite ? '☆ VIP entfernen' : '⭐ Als VIP oben fixieren'}</button>
           <button class="row action" id="share">↗︎ Karte teilen (Familie, Freunde)</button>
+          <button class="row action" id="qr">▦ Per QR-Code an ein anderes Handy</button>
+          <button class="row action" id="widget">📲 Als Widget oder Symbol auf den Startbildschirm</button>
           <button class="row action" id="archive">🗄 ${card.archived ? 'Aus dem Archiv zurückholen' : 'Archivieren'}</button>
         </div>
       </main>
     </div>`;
 
-  const slot = $('#code-slot');
-  if (f.bcid && card.number) {
-    const box = document.createElement('div');
-    box.className = 'barcode-box ' + (f.linear ? 'linear' : (f.wide ? '' : 'square'));
-    const canvas = document.createElement('canvas');
-    box.appendChild(canvas);
-    if (drawBarcode(canvas, card.number, card.format, f.linear ? 3 : 6)) slot.appendChild(box);
-    else slot.innerHTML = `<div class="warn">⚠︎ Für diese Nummer kann kein ${esc(f.label)} erzeugt werden. Bitte unter „Bearbeiten“ den Barcode-Typ prüfen.</div>`;
-  } else if (card.front) {
-    slot.innerHTML = `<img src="${card.front}" alt="" style="width:100%;border-radius:12px" data-view="front">`;
-  }
+  fillCode($('#code-slot'), card);
 
   $('#back').onclick = () => history.back();
   $('#edit').onclick = () => openEditor(card);
@@ -765,12 +887,78 @@ function renderCard(card) {
   };
   $('#fav').onclick = async () => { card.favorite = !card.favorite; await saveCard(card); renderCard(card); };
   $('#share').onclick = () => shareCards([card]);
+  $('#qr').onclick = () => showShareQR([card]);
+  $('#widget').onclick = () => openWidgetHelp(card);
   $('#archive').onclick = async () => {
     card.archived = !card.archived; if (card.archived) card.favorite = false;
     await saveCard(card); toast(card.archived ? `${card.name} archiviert` : `${card.name} ist zurück`);
     history.back();
   };
   window.scrollTo(0, 0);
+}
+
+/** Direktlink, der die Karte sofort zeigt – enthält die Kartendaten selbst, braucht also keinen Speicher. */
+async function cardLink(card) {
+  return location.origin + location.pathname + '#zeige=' + await encodeShare([card]);
+}
+
+async function openWidgetHelp(card) {
+  const url = await cardLink(card);
+  const body = document.createElement('div');
+  body.innerHTML = `<p class="hint" style="margin:0 6px 14px">Ein Tipp auf das Widget oder Symbol öffnet sofort <b>${esc(card.name)}</b> mit Barcode. So geht es mit der Kurzbefehle-App (ist auf jedem iPhone):</p>
+    <div class="group steps">
+      <div class="row"><span class="num">1</span><span class="lbl">Unten auf <b>„Link kopieren“</b> tippen.</span></div>
+      <div class="row"><span class="num">2</span><span class="lbl"><b>Kurzbefehle</b> öffnen → <b>＋</b> → Aktion <b>„URL öffnen“</b> suchen → Link einfügen.</span></div>
+      <div class="row"><span class="num">3</span><span class="lbl">Oben den Namen tippen, z.&nbsp;B. „${esc(card.name)}“, und ein Symbol wählen.</span></div>
+      <div class="row"><span class="num">4</span><span class="lbl"><b>Widget:</b> Startbildschirm gedrückt halten → <b>Bearbeiten → Widget hinzufügen → Kurzbefehle</b>.<br><b>Oder Symbol:</b> im Kurzbefehl <b>Teilen → Zum Home-Bildschirm</b>.</span></div>
+    </div>
+    <button class="btn primary" id="copy-link">Link kopieren</button>
+    <p class="hint" style="margin-top:12px">Der Link enthält Name und Nummer der Karte. Gib ihn nur an Leute weiter, die die Karte nutzen dürfen.</p>`;
+  openSheet({ title: 'Widget & Startbildschirm', left: 'Fertig', body });
+  $('#copy-link', body).onclick = async () => {
+    try { await navigator.clipboard.writeText(url); toast('Link kopiert ✓ – jetzt in Kurzbefehle einfügen', 3000); }
+    catch (e) { prompt('Link kopieren:', url); }
+  };
+}
+
+/** Schnellansicht für einen Direktlink (#zeige=…), z. B. aus einem Kurzbefehl-Widget. */
+function renderQuick(card) {
+  keepAwake(true);
+  const fg = textColor(card.color);
+  $('#app').innerHTML = `<div class="show">
+      <header class="top"><div class="top-row">
+        <button class="link-btn" id="all">‹ Alle Karten</button><h2></h2><span style="min-width:64px"></span>
+      </div></header>
+      <div class="face" style="background-color:${esc(card.color)};color:${fg}">
+        <div class="title">${esc(card.name)}</div>
+        <div id="code-slot" style="width:100%"></div>
+        ${card.number ? `<div class="number">${esc(card.label || formatNumber(card.number))}</div>` : ''}
+      </div>
+      <p class="tip">Kasse scannt nicht? Bildschirmhelligkeit im Kontrollzentrum hochdrehen.</p>
+      <main><button class="btn secondary" id="save-quick">In Kartenfach speichern</button></main>
+    </div>`;
+  fillCode($('#code-slot'), card);
+  $('#all').onclick = () => { history.replaceState(null, '', location.pathname); renderList(); };
+  $('#save-quick').onclick = async () => {
+    if (findExisting(card)) return toast('Diese Karte ist schon gespeichert.');
+    await saveCard(card); toast('Karte gespeichert ✓');
+    history.replaceState(null, '', location.pathname); renderList();
+  };
+}
+
+/** Barcode (oder Foto) in den Platz auf der Karte zeichnen. */
+function fillCode(slot, card) {
+  const f = fmt(card.format);
+  if (f.bcid && card.number) {
+    const box = document.createElement('div');
+    box.className = 'barcode-box ' + (f.linear ? 'linear' : (f.wide ? '' : 'square'));
+    const canvas = document.createElement('canvas');
+    box.appendChild(canvas);
+    if (drawBarcode(canvas, card.number, card.format, f.linear ? 3 : 6)) slot.appendChild(box);
+    else slot.innerHTML = `<div class="warn">⚠︎ Für diese Nummer kann kein ${esc(f.label)} erzeugt werden. Bitte unter „Bearbeiten“ den Barcode-Typ prüfen.</div>`;
+  } else if (card.front) {
+    slot.innerHTML = `<img src="${card.front}" alt="" style="width:100%;border-radius:12px" data-view="front">`;
+  }
 }
 
 function formatNumber(n) {
@@ -812,7 +1000,7 @@ function openAddMenu() {
       <button class="row action" data-a="manual">⌨︎ Nummer eintippen</button>
     </div><div class="group menu">
       <button class="row action" data-a="bulk">🗂 Mehrere Karten aus Screenshots (z.&nbsp;B. Klarna)</button>
-      <button class="row action" data-a="receive">📥 Geteilte Karten empfangen (Link einfügen)</button>
+      <button class="row action" data-a="receive">📥 Karten empfangen (QR-Code oder Link)</button>
     </div>` });
   s.body.querySelectorAll('[data-a]').forEach(b => (b.onclick = async () => {
     const a = b.dataset.a; s.close();
@@ -840,7 +1028,7 @@ function openSettingsMenu() {
   const s = openSheet({ title: 'Einstellungen', left: 'Fertig', body: `
     <div class="group">
       <label class="row"><span class="lbl">In der Filiale Karte automatisch öffnen</span><input type="checkbox" class="switch" id="auto" ${settings.autoOpen ? 'checked' : ''}></label>
-      <label class="row"><span class="lbl">Als schmale Liste anzeigen</span><input type="checkbox" class="switch" id="listmode" ${settings.viewMode === 'list' ? 'checked' : ''}></label>
+      <label class="row"><span class="lbl">Schmale Liste statt Kartenstapel</span><input type="checkbox" class="switch" id="listmode" ${settings.viewMode === 'list' ? 'checked' : ''}></label>
     </div>
     <div class="section-title">Teilen</div>
     <div class="group">
@@ -853,8 +1041,8 @@ function openSettingsMenu() {
       <button class="row action" id="backup">💾 Sicherung exportieren (mit Fotos)</button>
       <button class="row action" id="restore">📂 Sicherung laden</button>
     </div>
-    <p class="hint" style="margin-top:-8px">Deine Karten liegen nur auf diesem iPhone. Exportiere ab und zu eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
-    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.6</p>` });
+    <p class="hint" style="margin-top:-8px">Letzte Sicherung: <b>${lastBackupText()}</b>. Deine Karten liegen nur auf diesem iPhone. Kartenfach erinnert dich einmal im Monat an eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.7</p>` });
   $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
   $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
   $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
@@ -866,18 +1054,20 @@ function openSettingsMenu() {
 
 function openSharePicker() {
   const body = document.createElement('div');
-  body.innerHTML = `<p class="hint" style="margin:0 6px 12px">Wähle die Karten aus. Du bekommst einen Link, den du per WhatsApp, Nachrichten oder AirDrop schickst. Fotos werden dabei nicht mitgeschickt.</p>
-    <div class="group">${sortedCards().map(c => `<label class="row"><input type="checkbox" class="switch" value="${c.id}" checked><span class="lbl">${esc(c.name)}</span></label>`).join('')}</div>`;
-  openSheet({ title: 'Karten teilen', right: 'Teilen', body, onRight: close => {
-    const ids = [...body.querySelectorAll('input:checked')].map(i => i.value);
-    close();
-    shareCards(state.cards.filter(c => ids.includes(c.id)));
-  } });
+  body.innerHTML = `<p class="hint" style="margin:0 6px 12px">Wähle die Karten aus. Danach zeigst du sie als QR-Code oder schickst einen Link. Fotos werden nicht mitgeschickt.</p>
+    <div class="group">${sortedCards().map(c => `<label class="row"><input type="checkbox" class="switch" value="${c.id}" checked><span class="lbl">${esc(c.name)}</span></label>`).join('')}</div>
+    <div class="sticky-actions"><button class="btn primary" id="as-qr">QR-Code zeigen (Handy daneben)</button>
+    <button class="btn secondary" id="as-link">Als Link schicken (WhatsApp, Nachrichten)</button></div>`;
+  const s = openSheet({ title: 'Karten teilen', body });
+  const chosen = () => { const ids = [...body.querySelectorAll('input:checked')].map(i => i.value); return state.cards.filter(c => ids.includes(c.id)); };
+  $('#as-qr', body).onclick = () => { const c = chosen(); s.close(); showShareQR(c); };
+  $('#as-link', body).onclick = () => { const c = chosen(); s.close(); shareCards(c); };
 }
 
 function openReceive() {
   const body = document.createElement('div');
-  body.innerHTML = `<p class="hint" style="margin:0 6px 12px">Hat dir jemand Karten geschickt? Halte den Link gedrückt, wähle „Link kopieren“ und füge ihn hier ein.</p>
+  body.innerHTML = `<button class="btn primary" id="scan-qr" style="margin:0 0 18px">📷 QR-Code vom anderen Handy scannen</button>
+    <p class="hint" style="margin:0 6px 12px">Oder per Link bekommen? Link gedrückt halten, „Link kopieren“ wählen und hier einfügen.</p>
     <div class="group"><div class="row"><textarea id="link" placeholder="Link hier einfügen"></textarea></div></div>
     <button class="btn secondary" id="paste">Aus Zwischenablage einfügen</button>`;
   const s = openSheet({ title: 'Karten empfangen', right: 'Weiter', body, onRight: async close => {
@@ -886,6 +1076,14 @@ function openReceive() {
     try { const cards = await decodeShare(code); close(); openImportReview(cards, { title: 'Karten übernehmen' }); }
     catch (e) { toast('Der Link ist beschädigt oder unvollständig.'); }
   } });
+  $('#scan-qr', body).onclick = async () => {
+    const res = await openScanner('QR-Code vom anderen Handy in den Rahmen halten');
+    if (!res) return;
+    const code = extractImportCode(res.number);
+    if (!code) return toast('Das ist kein Kartenfach-QR-Code.');
+    try { const cards = await decodeShare(code); s.close(); openImportReview(cards, { title: 'Karten übernehmen' }); }
+    catch (e) { toast('Der QR-Code ist unvollständig.'); }
+  };
   $('#paste', body).onclick = async () => {
     try { $('#link', body).value = await navigator.clipboard.readText(); s.rightBtn.click(); }
     catch (e) { toast('Bitte den Link manuell einfügen.'); }
@@ -905,8 +1103,8 @@ function openEditor(card, preset = {}) {
     const f = fmt(d.format);
     body.innerHTML = `
       <div class="group">
-        <div class="row"><input id="name" placeholder="Name, z. B. IKEA Family" value="${esc(d.name)}" style="font-weight:600"></div>
-        ${isNew ? `<div class="chips">${SUGGESTIONS.map(([n, c]) => `<button class="chip" data-sug="${esc(n)}" style="background:${c};color:${textColor(c)}">${esc(n)}</button>`).join('')}</div>` : ''}
+        <div class="row"><input id="name" placeholder="Shop suchen oder Name eingeben" value="${esc(d.name)}" style="font-weight:600"></div>
+        ${isNew ? `<div class="chips" id="chips"></div>` : ''}
         <label class="row"><span class="lbl">Farbe</span><input type="color" id="color" value="${esc(d.color)}"></label>
       </div>
       <div class="section-title">Barcode</div>
@@ -933,7 +1131,19 @@ function openEditor(card, preset = {}) {
       <div class="group"><div class="row"><textarea id="notes" placeholder="z. B. PIN, Kundennummer, Hinweise">${esc(d.notes)}</textarea></div></div>
       ${!isNew ? '<button class="btn danger" id="delete">Karte löschen</button>' : ''}`;
     updatePreview();
+    drawChips();
     bind();
+  };
+
+  // Shop-Katalog: beim Tippen passende Shops vorschlagen (Name + Farbe)
+  const drawChips = () => {
+    const box = $('#chips', body); if (!box) return;
+    const list = catalogMatches(d.name);
+    box.innerHTML = list.map(([n, c]) => `<button class="chip" data-sug="${esc(n)}" style="background:${c};color:${textColor(c)}">${esc(n)}</button>`).join('');
+    box.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => {
+      sync(); d.name = b.dataset.sug; d.color = suggestedColor(d.name) || d.color; render();
+      if (!d.number) $('#number', body)?.focus();
+    }));
   };
 
   const updatePreview = () => {
@@ -969,9 +1179,7 @@ function openEditor(card, preset = {}) {
       d.name = $('#name', body).value;
       const c = suggestedColor(d.name); if (c && isNew) { d.color = c; $('#color', body).value = c; }
     };
-    body.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => {
-      sync(); d.name = b.dataset.sug; d.color = suggestedColor(d.name) || d.color; render();
-    }));
+    $('#name', body).oninput = () => { d.name = $('#name', body).value; drawChips(); };
     $('#scan', body).onclick = async () => {
       sync(); const code = await openScanner();
       if (code) { d.number = code.number; d.format = code.format; formatTouched = true; render(); toast('Barcode erkannt ✓'); }
@@ -1059,7 +1267,7 @@ function openImportReview(cards, { title, needNames = false }) {
   const body = document.createElement('div');
   body.innerHTML = `${skippedHTML}
     <p class="hint" style="margin:0 6px 12px">${needNames ? 'Name, Nummer und Barcode-Typ wurden automatisch erkannt. Bitte kurz prüfen und bei Bedarf korrigieren.' : 'Prüfe die Karten und tippe auf „Übernehmen“.'}</p>
-    <datalist id="sug">${SUGGESTIONS.map(([n]) => `<option value="${esc(n)}">`).join('')}</datalist>
+    <datalist id="sug">${CATALOG.map(([n]) => `<option value="${esc(n)}">`).join('')}</datalist>
     <div class="group">${items.map((it, i) => `
       <div class="import-item">
         <input type="checkbox" class="switch" data-inc="${i}" ${it.include ? 'checked' : ''}>
@@ -1129,7 +1337,9 @@ function checkNearby() {
 window.addEventListener('popstate', () => {
   const id = history.state?.card;
   if (id) { const c = state.cards.find(x => x.id === id); if (c) return renderCard(c); }
-  renderList();
+  const face = $('.show .face'), shownId = face?.dataset.id;
+  if (face && shownId) morph(face, renderList, `[data-open="${shownId}"]`);
+  else renderList();
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -1141,6 +1351,17 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function handleIncomingLink() {
+  const show = /#zeige=([A-Za-z0-9_-]+)/.exec(location.hash);
+  if (show) {
+    try {
+      const [card] = await decodeShare(show[1]);
+      const existing = findExisting(card);
+      history.replaceState(null, '', location.pathname);
+      if (existing) openCard(existing.id);
+      else renderQuick(card);
+    } catch (e) { toast('Der Link ist beschädigt oder unvollständig.'); }
+    return true;
+  }
   const code = extractImportCode(location.hash);
   if (!code) return;
   history.replaceState(null, '', location.pathname);
@@ -1164,7 +1385,7 @@ async function handleIncomingLink() {
   navigator.storage?.persist?.();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   history.replaceState(null, '', location.pathname + location.hash);
-  renderList();
+  if (!/#zeige=/.test(location.hash)) renderList();
   await handleIncomingLink();
   checkNearby();
 })();
