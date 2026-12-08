@@ -36,11 +36,39 @@ const SUGGESTIONS = [
   ['Kaufland', '#E10915'], ['Bio Company', '#5B8C2A'], ['Alnatura', '#7AA33A'],
   ['Decathlon', '#0082C3'], ['Douglas', '#1A1A1A'], ['Edeka', '#1C4E9D'], ['ADAC', '#FFCC00']
 ];
+// Bekannte Karten für die Namenserkennung in Screenshots: [Anzeigename, Farbe, Suchmuster]
+const BRANDS = [
+  ...SUGGESTIONS.map(([n, c]) => [n, c]),
+  ['Penny', '#CD1719'], ['Netto', '#FFE500'], ['Aldi', '#00005F'], ['Müller', '#F37021'],
+  ['Thalia', '#E2001A'], ['Tchibo', '#1E3A6E'], ['Galeria', '#1A1A1A'], ['Hornbach', '#F7941D'],
+  ['OBI', '#FF7E21'], ['Bauhaus', '#E30613'], ['toom', '#E2001A'], ['Globus', '#004B93'],
+  ['MediaMarkt', '#DF0000'], ['Saturn', '#F68B1F'], ['Deichmann', '#00843D'], ['Fressnapf', '#008A43'],
+  ['Das Futterhaus', '#E2001A'], ['Budni', '#1A3F8F'], ["denn's", '#7AB51D'], ['tegut', '#E30613'],
+  ['Intersport', '#003399'], ['SportScheck', '#E30613'], ['Breuninger', '#1A1A1A'], ['H&M', '#E50010'],
+  ['C&A', '#1A1A1A'], ['Esprit', '#1A1A1A'], ['Miles & More', '#0A1D3D'], ['BahnBonus', '#EC0016'],
+  ['Shell', '#FBCE07'], ['Aral', '#0055A4'], ['JET', '#FFDD00'], ['Hagebau', '#E30613'],
+  ['Netto Marken-Discount', '#FFE500'], ['Lidl', '#0050AA'], ['IKEA', '#0058A3'], ['Payback', '#0046AA']
+];
 const suggestedColor = name => {
   const n = (name || '').trim().toLowerCase();
-  const hit = SUGGESTIONS.find(([s]) => s.toLowerCase() === n || (n.length > 2 && s.toLowerCase().startsWith(n)));
+  if (!n) return null;
+  const hit = BRANDS.find(([s]) => s.toLowerCase() === n) ||
+    BRANDS.find(([s]) => n.length > 2 && (s.toLowerCase().startsWith(n) || n.startsWith(s.toLowerCase())));
   return hit ? hit[1] : null;
 };
+
+/** Sucht einen bekannten Kartennamen im erkannten Text. */
+function findBrand(text) {
+  const t = ' ' + (text || '').toLowerCase().replace(/\s+/g, ' ') + ' ';
+  // längere Namen zuerst, damit „Lidl Plus“ vor „Lidl“ gewinnt
+  const sorted = [...BRANDS].sort((a, b) => b[0].length - a[0].length);
+  for (const [name] of sorted) {
+    const n = name.toLowerCase();
+    const re = new RegExp('(^|[^a-zäöüß])' + n.replace(/[.*+?^${}()|[\]\\&']/g, m => m === '&' ? '\\s*&\\s*' : '\\' + m) + '([^a-zäöüß]|$)');
+    if (re.test(t)) return name;
+  }
+  return null;
+}
 
 // ---------- Hilfsfunktionen ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -202,18 +230,123 @@ async function imageToDataURL(fileOrUrl, max = 1400, quality = 0.78) {
   }
 }
 
-/** Sucht einen Barcode auf einem Foto/Screenshot. */
+/** Schneidet einen Bereich aus (Anteile 0–1), skaliert und dreht optional. */
+function cropToDataURL(img, [x, y, w, h], max, rotate = 0) {
+  const sw = img.naturalWidth * w, sh = img.naturalHeight * h;
+  const s = Math.min(1, max / Math.max(sw, sh));
+  const cw = Math.round(sw * s), ch = Math.round(sh * s);
+  const c = document.createElement('canvas');
+  c.width = rotate ? ch : cw; c.height = rotate ? cw : ch;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  if (rotate) { ctx.translate(c.width / 2, c.height / 2); ctx.rotate(rotate * Math.PI / 180); ctx.translate(-cw / 2, -ch / 2); }
+  ctx.drawImage(img, img.naturalWidth * x, img.naturalHeight * y, sw, sh, 0, 0, cw, ch);
+  return c.toDataURL('image/png');
+}
+
+/** Sucht einen Barcode auf einem Foto/Screenshot (ganzes Bild, dann Ausschnitte, dann gedreht). */
 async function detectInImage(file) {
   if (!ZX) return null;
-  const reader = makeReader();
-  for (const size of [1800, 1000, 2600]) {
-    try {
-      const url = await imageToDataURL(file, size, 0.92);
-      const r = await reader.decodeFromImageUrl(url);
-      if (r) return resultToCode(r);
-    } catch (e) { /* nächste Größe versuchen */ }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(url);
+    const reader = makeReader();
+    const attempts = [
+      [[0, 0, 1, 1], 1800], [[0, 0, 1, 1], 1000],
+      [[0, 0.15, 1, 0.5], 1600], [[0, 0.35, 1, 0.5], 1600], [[0, 0.5, 1, 0.5], 1600], [[0, 0, 1, 0.5], 1600],
+      [[0.05, 0.25, 0.9, 0.5], 2400],
+      [[0, 0, 1, 1], 1800, 90]
+    ];
+    for (const [rect, max, rot] of attempts) {
+      try {
+        const r = await reader.decodeFromImageUrl(cropToDataURL(img, rect, max, rot || 0));
+        if (r) return resultToCode(r);
+      } catch (e) { /* nächster Versuch */ }
+    }
+    return null;
+  } catch (e) {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
   }
-  return null;
+}
+
+// ---------- Texterkennung (Kartenname, Nummer) ----------
+let ocrWorkerPromise = null;
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = src; sc.onload = resolve; sc.onerror = reject;
+    document.head.appendChild(sc);
+  });
+}
+function getOCR() {
+  if (!ocrWorkerPromise) {
+    const base = new URL('vendor/ocr/', location.href).href;
+    ocrWorkerPromise = (async () => {
+      if (!window.Tesseract) await loadScript('vendor/ocr/tesseract.min.js');
+      return Tesseract.createWorker('deu', 1, { workerPath: base + 'worker.min.js', corePath: base, langPath: base, gzip: true });
+    })().catch(e => { ocrWorkerPromise = null; throw e; });
+  }
+  return ocrWorkerPromise;
+}
+
+/** Graustufen + invertiert, damit helle Schrift auf dunklem Grund lesbar wird. */
+async function invertedGray(url) {
+  const img = await loadImage(url);
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const d = ctx.getImageData(0, 0, c.width, c.height), px = d.data;
+  for (let i = 0; i < px.length; i += 4) {
+    const g = 255 - (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]);
+    px[i] = px[i + 1] = px[i + 2] = g;
+  }
+  ctx.putImageData(d, 0, 0);
+  return c.toDataURL('image/png');
+}
+
+const UI_WORDS = /klarna|kundenkarte|mitgliedskarte|bonuskarte|treuekarte|karte anzeigen|karten|teilen|bearbeiten|fertig|zurück|wallet|barcode|nummer|helligkeit|scannen|hinzufügen|einstellungen|details|^lte$|^5g$|%|@|www\.|https?:/i;
+
+/** Liest Text aus dem Bild und leitet Kartenname und Nummer ab. */
+async function readCardText(file) {
+  try {
+    const worker = await getOCR();
+    const url = await imageToDataURL(file, 1400, 0.9);
+    // Zweimal lesen: normal und invertiert (weiße Schrift auf farbiger Karte)
+    const results = [await worker.recognize(url), await worker.recognize(await invertedGray(url))];
+    const text = results.map(r => r.data.text || '').join('\n');
+    const lines = results.flatMap(r => (r.data.lines || []).map(l => ({
+      text: l.text.trim().replace(/\s+/g, ' '),
+      h: l.bbox.y1 - l.bbox.y0, y: l.bbox.y0, conf: l.confidence
+    })));
+    const imgH = Math.max(1, ...lines.map(l => l.y + l.h));
+
+    let name = findBrand(text);
+    if (!name) {
+      const cand = lines.filter(l => l.conf > 55 && /[a-zäöüß]{2,}/i.test(l.text) && l.text.length <= 32 &&
+        !UI_WORDS.test(l.text) && !/^\d{1,2}[:.]\d{2}/.test(l.text) && (l.text.match(/\d/g) || []).length < 4 &&
+        l.y > imgH * 0.04 && l.y < imgH * 0.7);
+      cand.sort((a, b) => b.h - a.h);
+      name = cand[0]?.text.replace(/[^\p{L}\p{N} &'+.-]/gu, '').trim() || '';
+    }
+
+    // Längste Ziffernfolge (mind. 6 Stellen, Leerzeichen erlaubt) als Kundennummer
+    const nums = (text.match(/\d[\d ]{4,}\d/g) || []).map(n => n.replace(/ /g, '')).filter(n => n.length >= 6);
+    nums.sort((a, b) => b.length - a.length);
+    return { name, number: nums[0] || '' };
+  } catch (e) {
+    return { name: '', number: '' };
+  }
+}
+
+/** Barcode + Text aus einem Screenshot zusammenführen. */
+async function analyzeScreenshot(file) {
+  const [code, info] = await Promise.all([detectInImage(file), readCardText(file)]);
+  const number = code?.number || info.number || '';
+  const format = code?.format || (info.number ? guessFormat(info.number) : 'none');
+  return { name: info.name, number, format, fromBarcode: !!code, fromText: !code && !!info.number };
 }
 
 /** Kamera-Scanner im Vollbild. */
@@ -551,11 +684,12 @@ function openAddMenu() {
     if (a === 'photo') {
       const [file] = await pickFiles();
       if (!file) return;
-      toast('Barcode wird gesucht …');
-      const code = await detectInImage(file);
+      toast('Barcode und Name werden gelesen …', 6000);
+      const info = await analyzeScreenshot(file);
       const front = await imageToDataURL(file);
-      if (!code) toast('Kein Barcode gefunden – das Foto wird als Karte gespeichert.', 3500);
-      openEditor(null, code ? { number: code.number, format: code.format, front } : { front, format: 'none' });
+      if (!info.number) toast('Kein Barcode gefunden – bitte Nummer eintippen.', 3500);
+      else if (info.fromText) toast('Nummer aus dem Text gelesen – bitte prüfen.', 3500);
+      openEditor(null, { name: info.name, number: info.number, format: info.number ? info.format : 'none', front, color: suggestedColor(info.name) || '#0A84FF' });
     }
   }));
 }
@@ -577,7 +711,7 @@ function openSettingsMenu() {
       <button class="row action" id="restore">📂 Sicherung laden</button>
     </div>
     <p class="hint" style="margin-top:-8px">Deine Karten liegen nur auf diesem iPhone. Exportiere ab und zu eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
-    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.2</p>` });
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.3</p>` });
   $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
   $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
   $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
@@ -621,7 +755,7 @@ function openEditor(card, preset = {}) {
   if (isNew && preset.number && !preset.color) d.color = '#0A84FF';
   const body = document.createElement('div');
   // Bei Scan/Foto ist der Typ bekannt; beim Eintippen wird er automatisch vorgeschlagen.
-  let formatTouched = !!preset.format || !isNew;
+  let formatTouched = !!preset.number || !isNew;
 
   const render = () => {
     const f = fmt(d.format);
@@ -733,14 +867,18 @@ async function bulkImport() {
   const files = await pickFiles({ multiple: true });
   if (!files.length) return;
   const body = document.createElement('div');
-  body.innerHTML = `<div class="spinner"></div><p class="hint" style="text-align:center;margin:0" id="prog">0 von ${files.length} gelesen …</p>`;
+  body.innerHTML = `<div class="spinner"></div><p class="hint" style="text-align:center;margin:0" id="prog">Texterkennung wird geladen …</p>`;
   const s = openSheet({ title: 'Screenshots lesen', body });
   const cards = [];
   for (const [i, file] of files.entries()) {
-    const code = await detectInImage(file);
+    const p = $('#prog', body); if (p) p.textContent = `Karte ${i + 1} von ${files.length}: Barcode und Name werden gelesen …`;
+    const info = await analyzeScreenshot(file);
     const front = await imageToDataURL(file);
-    cards.push(newCard({ number: code?.number || '', format: code?.format || 'none', front, _noCode: !code }));
-    const p = $('#prog', body); if (p) p.textContent = `${i + 1} von ${files.length} gelesen …`;
+    cards.push(newCard({
+      name: info.name, number: info.number, format: info.format, front,
+      color: suggestedColor(info.name) || '#0A84FF',
+      _noCode: !info.number, _fromText: info.fromText
+    }));
   }
   s.close();
   openImportReview(cards, { title: `${cards.length} Screenshots`, needNames: true });
@@ -751,7 +889,7 @@ function openImportReview(cards, { title, needNames = false }) {
   const items = cards.map(c => ({ card: c, include: !(c.number && existing.has(c.number.trim())), dup: !!(c.number && existing.has(c.number.trim())) }));
   const body = document.createElement('div');
   body.innerHTML = `
-    <p class="hint" style="margin:0 6px 12px">${needNames ? 'Gib jeder Karte einen Namen (z. B. „Payback“). Bilder ohne erkannten Barcode werden als Foto-Karte gespeichert.' : 'Prüfe die Karten und tippe auf „Übernehmen“.'}</p>
+    <p class="hint" style="margin:0 6px 12px">${needNames ? 'Name, Nummer und Barcode-Typ wurden automatisch erkannt. Bitte kurz prüfen und bei Bedarf korrigieren.' : 'Prüfe die Karten und tippe auf „Übernehmen“.'}</p>
     <datalist id="sug">${SUGGESTIONS.map(([n]) => `<option value="${esc(n)}">`).join('')}</datalist>
     <div class="group">${items.map((it, i) => `
       <div class="import-item">
@@ -759,19 +897,41 @@ function openImportReview(cards, { title, needNames = false }) {
         ${it.card.front ? `<img class="thumb" src="${it.card.front}" alt="">` : `<span class="thumb" style="background:${esc(it.card.color)}"></span>`}
         <div class="fields">
           <input data-name="${i}" list="sug" placeholder="Name der Karte" value="${esc(it.card.name)}">
-          <div class="meta">${it.card.number ? `${esc(fmt(it.card.format).label)} · <span class="mono">${esc(it.card.number)}</span>` : 'Kein Barcode erkannt – nur Foto'}
+          <input data-num="${i}" class="mono" placeholder="Kundennummer" value="${esc(it.card.number)}" autocorrect="off" spellcheck="false">
+          <select data-fmt="${i}">${FORMATS.map(x => `<option value="${x.id}" ${x.id === it.card.format ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+          <div class="import-code" data-code="${i}"></div>
+          <div class="meta">${it.card._fromText ? 'Nummer aus dem Text gelesen – bitte prüfen.' : (it.card.number ? '' : 'Kein Barcode erkannt – Nummer eintippen oder als Foto-Karte speichern.')}
             ${it.dup ? '<br><b>Schon vorhanden</b>' : ''}</div>
         </div>
       </div>`).join('')}</div>`;
+  const drawPreview = i => {
+    const slot = body.querySelector(`[data-code="${i}"]`);
+    const num = body.querySelector(`[data-num="${i}"]`).value.trim();
+    const f = body.querySelector(`[data-fmt="${i}"]`).value;
+    slot.innerHTML = '';
+    if (!num || !fmt(f).bcid) return;
+    const c = document.createElement('canvas');
+    if (drawBarcode(c, num, f, 2)) { slot.className = 'import-code preview'; slot.appendChild(c); }
+    else { slot.className = 'import-code err'; slot.textContent = 'Nummer passt nicht zum Barcode-Typ.'; }
+  };
+  items.forEach((it, i) => {
+    const num = body.querySelector(`[data-num="${i}"]`), sel = body.querySelector(`[data-fmt="${i}"]`);
+    let touched = !it.card._fromText && !!it.card.number;
+    num.oninput = () => { if (!touched) sel.value = guessFormat(num.value); drawPreview(i); };
+    sel.onchange = () => { touched = true; drawPreview(i); };
+    const name = body.querySelector(`[data-name="${i}"]`);
+    drawPreview(i);
+  });
   openSheet({ title, right: 'Übernehmen', body, onRight: async close => {
     let n = 0;
     for (const [i, it] of items.entries()) {
       if (!body.querySelector(`[data-inc="${i}"]`).checked) continue;
       const card = it.card;
       card.name = body.querySelector(`[data-name="${i}"]`).value.trim() || card.name || `Karte ${i + 1}`;
-      if (card._noCode) card.format = 'none';
-      delete card._noCode;
-      const c = suggestedColor(card.name); if (c && (card.color === '#0A84FF' || needNames)) card.color = c;
+      card.number = body.querySelector(`[data-num="${i}"]`).value.trim();
+      card.format = card.number ? body.querySelector(`[data-fmt="${i}"]`).value : 'none';
+      delete card._noCode; delete card._fromText;
+      const c = suggestedColor(card.name); if (c) card.color = c;
       await saveCard(card); n++;
     }
     close(); renderList(); toast(`${n} Karte${n === 1 ? '' : 'n'} übernommen ✓`);

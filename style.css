@@ -117,3 +117,7 @@ main { padding: 8px 16px 24px; }
 .import-item .fields input, .import-item .fields select { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: var(--card); }
 .import-item .meta { font-size: 13px; color: var(--muted); }
 .switch { width: 26px; height: 26px; accent-color: var(--accent); flex: none; }
+
+.import-code.preview { border-radius: 8px; padding: 6px; }
+.import-code.preview canvas { max-height: 70px; }
+.import-code.err { color: #c46a00; font-size: 13px; }
