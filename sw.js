@@ -1,6 +1,6 @@
-const CACHE = 'kartenfach-v8';
+const CACHE = 'kartenfach-v9';
 const FILES = ['./', './index.html', './app.js', './style.css', './manifest.webmanifest',
-  './vendor/bwip-js.min.js', './vendor/zxing.min.js',
+  './vendor/bwip-js.min.js', './vendor/zxing-wasm/zxing-reader.js', './vendor/zxing-wasm/zxing_reader.wasm',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {

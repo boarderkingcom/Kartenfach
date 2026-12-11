@@ -57,9 +57,9 @@ main { padding: 8px 16px 24px; }
 .face { margin: 8px 16px; padding: 18px; border-radius: 22px; display: flex; flex-direction: column; gap: 14px; align-items: center; }
 .face .title { font-size: 22px; font-weight: 700; align-self: stretch; }
 .barcode-box { background: #fff; border-radius: 14px; padding: 16px; width: 100%; display: grid; place-items: center; }
-.barcode-box canvas { max-width: 100%; height: auto; image-rendering: pixelated; }
-.barcode-box.linear canvas { width: 100%; height: 130px; }
-.barcode-box.square canvas { width: min(100%, 250px); }
+.barcode-box canvas { max-width: 100%; image-rendering: pixelated; }
+.barcode-box.linear canvas { height: 130px; }
+.barcode-box.square canvas { max-width: min(100%, 250px); }
 .number { font: 600 20px/1.3 ui-monospace, "SF Mono", Menlo, monospace; text-align: center; word-break: break-all; }
 .chip-btn { padding: 8px 14px; border-radius: 20px; background: rgba(255,255,255,.22); font-size: 15px; }
 .warn { padding: 12px; border-radius: 12px; background: rgba(255,255,255,.9); color: #8a5300; font-size: 14px; }
