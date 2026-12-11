@@ -21,15 +21,6 @@ const FORMATS = [
 ];
 const fmt = id => FORMATS.find(f => f.id === id) || FORMATS[0];
 
-/** Schlägt anhand der Nummer den wahrscheinlichsten Barcode-Typ vor. */
-function guessFormat(number) {
-  const n = (number || '').replace(/[\s-]/g, '');
-  if (/^\d{13}$/.test(n)) return 'ean13';
-  if (/^\d{12}$/.test(n)) return 'upca';
-  if (/^\d{8}$/.test(n)) return 'ean8';
-  return 'code128';
-}
-
 const SUGGESTIONS = [
   ['Payback', '#0046AA'], ['DeutschlandCard', '#E3000F'], ['IKEA Family', '#0058A3'],
   ['Lidl Plus', '#0050AA'], ['dm', '#002D72'], ['Rossmann', '#C8102E'], ['REWE', '#CC071E'],
@@ -197,49 +188,6 @@ async function deleteCard(id) {
   await db.remove(id);
 }
 
-// ---------- Barcode zeichnen ----------
-function prepareText(number, format) {
-  let t = (number || '').trim();
-  if (['ean13', 'ean8', 'upca', 'upce', 'itf'].includes(format)) t = t.replace(/[\s-]/g, '');
-  if (format === 'itf' && t.length % 2 === 1) t = '0' + t;
-  if (format === 'code39') t = t.toUpperCase();
-  if (format === 'codabar' && !/^[A-D].*[A-D]$/i.test(t)) t = 'A' + t + 'A';
-  return t;
-}
-
-/** Zeichnet den Barcode in ein Canvas. Gibt false zurück, wenn die Nummer nicht passt. */
-function drawBarcode(canvas, number, format, scale = 3) {
-  const f = fmt(format);
-  if (!f.bcid || !number) return false;
-  try {
-    const opts = { bcid: f.bcid, text: prepareText(number, format), scale, paddingwidth: 4, paddingheight: 4 };
-    if (f.linear) opts.height = 18;
-    bwipjs.toCanvas(canvas, opts);
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
-// ---------- Barcode erkennen (ZXing) ----------
-const ZX = window.ZXing;
-const ZX_MAP = ZX ? new Map([
-  [ZX.BarcodeFormat.CODE_128, 'code128'], [ZX.BarcodeFormat.EAN_13, 'ean13'], [ZX.BarcodeFormat.EAN_8, 'ean8'],
-  [ZX.BarcodeFormat.UPC_A, 'upca'], [ZX.BarcodeFormat.UPC_E, 'upce'], [ZX.BarcodeFormat.CODE_39, 'code39'],
-  [ZX.BarcodeFormat.CODE_93, 'code93'], [ZX.BarcodeFormat.ITF, 'itf'], [ZX.BarcodeFormat.CODABAR, 'codabar'],
-  [ZX.BarcodeFormat.QR_CODE, 'qr'], [ZX.BarcodeFormat.DATA_MATRIX, 'datamatrix'],
-  [ZX.BarcodeFormat.PDF_417, 'pdf417'], [ZX.BarcodeFormat.AZTEC, 'aztec']
-]) : new Map();
-
-function makeReader() {
-  const hints = new Map();
-  hints.set(ZX.DecodeHintType.TRY_HARDER, true);
-  hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [...ZX_MAP.keys()]);
-  if (ZX.DecodeHintType.RETURN_CODABAR_START_END !== undefined) hints.set(ZX.DecodeHintType.RETURN_CODABAR_START_END, true);
-  return new ZX.BrowserMultiFormatReader(hints);
-}
-const resultToCode = r => ({ number: r.getText(), format: ZX_MAP.get(r.getBarcodeFormat()) || 'none' });
-
 function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -266,37 +214,168 @@ async function imageToDataURL(fileOrUrl, max = 1400, quality = 0.78) {
   }
 }
 
-/** Schneidet einen Bereich aus (Anteile 0–1), skaliert und dreht optional. */
-function cropToDataURL(img, [x, y, w, h], max, rotate = 0) {
-  const sw = img.naturalWidth * w, sh = img.naturalHeight * h;
-  const s = Math.min(1, max / Math.max(sw, sh));
-  const cw = Math.round(sw * s), ch = Math.round(sh * s);
-  const c = document.createElement('canvas');
-  c.width = rotate ? ch : cw; c.height = rotate ? cw : ch;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-  if (rotate) { ctx.translate(c.width / 2, c.height / 2); ctx.rotate(rotate * Math.PI / 180); ctx.translate(-cw / 2, -ch / 2); }
-  ctx.drawImage(img, img.naturalWidth * x, img.naturalHeight * y, sw, sh, 0, 0, cw, ch);
-  return c.toDataURL('image/png');
+// ---------- Prüfziffern ----------
+/** GTIN-Prüfziffer (EAN-8, EAN-13, UPC-A) stimmt? */
+function gtinValid(n) {
+  if (!/^\d{8}$|^\d{12,13}$/.test(n)) return false;
+  const d = n.split('').map(Number), check = d.pop();
+  const sum = d.reverse().reduce((a, v, i) => a + v * (i % 2 ? 1 : 3), 0);
+  return (10 - sum % 10) % 10 === check;
 }
 
-/** Sucht einen Barcode auf einem Foto/Screenshot (ganzes Bild, dann Ausschnitte, dann gedreht). */
+/** UPC-E (8 Ziffern) zu UPC-A (12 Ziffern) ausklappen. */
+function upceToUpca(e) {
+  if (!/^[01]\d{7}$/.test(e)) return null;
+  const [ns, d1, d2, d3, d4, d5, d6, c] = e;
+  let body;
+  if ('012'.includes(d6)) body = d1 + d2 + d6 + '0000' + d3 + d4 + d5;
+  else if (d6 === '3') body = d1 + d2 + d3 + '00000' + d4 + d5;
+  else if (d6 === '4') body = d1 + d2 + d3 + d4 + '00000' + d5;
+  else body = d1 + d2 + d3 + d4 + d5 + '0000' + d6;
+  return ns + body + c;
+}
+/** UPC-A (12 Ziffern) wieder zu UPC-E zusammenfalten, wenn das geht. */
+function upcaToUpce(a) {
+  if (!/^[01]\d{11}$/.test(a)) return null;
+  const m = a.slice(1, 6), p = a.slice(6, 11), ns = a[0], c = a[11];
+  const cands = [];
+  if (/^\d\d[012]00$/.test(m) && /^00\d{3}$/.test(p)) cands.push(m.slice(0, 2) + p.slice(2) + m[2]);
+  if (/^\d{3}00$/.test(m) && /^000\d\d$/.test(p)) cands.push(m.slice(0, 3) + p.slice(3) + '3');
+  if (/^\d{4}0$/.test(m) && /^0000\d$/.test(p)) cands.push(m.slice(0, 4) + p[4] + '4');
+  if (/^0000[5-9]$/.test(p)) cands.push(m + p[4]);
+  return cands.map(x => ns + x + c).find(e => upceToUpca(e) === a) || null;
+}
+
+/** Schlägt anhand der Nummer den wahrscheinlichsten Barcode-Typ vor (nur bei gültiger Prüfziffer EAN/UPC). */
+function guessFormat(number) {
+  const n = (number || '').replace(/[\s-]/g, '');
+  if (/^\d{13}$/.test(n) && gtinValid(n)) return 'ean13';
+  if (/^\d{8}$/.test(n) && gtinValid(n)) return 'ean8';
+  if (/^\d{12}$/.test(n) && gtinValid(n) && !/^0{3}/.test(n)) return 'upca';
+  return 'code128';
+}
+
+// ---------- Barcode zeichnen ----------
+const CODE39_STD = /^[0-9A-Z \-.$\/+%]*$/;
+function prepareText(number, format) {
+  let t = (number || '').trim();
+  if (['ean13', 'ean8', 'upca', 'upce', 'itf'].includes(format)) t = t.replace(/[\s-]/g, '');
+  if (format === 'itf' && t.length % 2 === 1) t = '0' + t;
+  if (format === 'codabar') {
+    t = t.toUpperCase();
+    if (!/^[A-D].*[A-D]$/.test(t)) t = 'A' + t + 'A';
+  }
+  return t;
+}
+
+/** bwip-Optionen für eine Karte; wirft, wenn die Nummer nicht zum Typ passt. */
+function barcodeOptions(number, format) {
+  const f = fmt(format);
+  const text = prepareText(number, format);
+  const o = { bcid: f.bcid, text };
+  if (format === 'code93') o.includecheck = true;            // Code 93 braucht immer seine 2 Prüfzeichen
+  if (format === 'code39' && !CODE39_STD.test(text)) o.bcid = 'code39ext'; // Kleinbuchstaben & Sonderzeichen
+  if (f.linear) { o.height = 18; o.paddingwidth = 10; o.paddingheight = 2; }
+  else o.padding = 4;
+  return o;
+}
+
+/** Zeichnet den Barcode in ein Canvas. Gibt false zurück, wenn die Nummer nicht passt. */
+function drawBarcode(canvas, number, format, scale = 3) {
+  const f = fmt(format);
+  if (!f.bcid || !number) return false;
+  try {
+    bwipjs.toCanvas(canvas, { ...barcodeOptions(number, format), scale });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Zeichnet scharf: ganze Gerätepixel pro Strich/Modul, damit die Kasse gleichmäßige Balken sieht. */
+function drawBarcodeSharp(canvas, number, format, cssWidth) {
+  if (!drawBarcode(canvas, number, format, 1)) return false;
+  const dpr = window.devicePixelRatio || 1;
+  const scale = Math.max(1, Math.floor(cssWidth * dpr / canvas.width));
+  const f = fmt(format);
+  bwipjs.toCanvas(canvas, { ...barcodeOptions(number, format), scale, scaleY: f.linear ? Math.max(1, Math.round(scale / 2)) : scale });
+  canvas.style.width = canvas.width / dpr + 'px';
+  canvas.style.height = f.linear ? '130px' : canvas.height / dpr + 'px';
+  return true;
+}
+
+// ---------- Barcode erkennen (zxing-cpp als WebAssembly) ----------
+const ZXW = window.ZXingWASM;
+ZXW?.prepareZXingModule({
+  overrides: { locateFile: (path, prefix) => path.endsWith('.wasm') ? new URL('vendor/zxing-wasm/' + path, location.href).href : prefix + path }
+});
+const WASM_MAP = {
+  Code128: 'code128', EAN13: 'ean13', EAN8: 'ean8', UPCA: 'upca', UPCE: 'upce', Code39: 'code39', Code39Std: 'code39',
+  Code39Ext: 'code39', Code93: 'code93', ITF: 'itf', ITF14: 'itf', Codabar: 'codabar', QRCode: 'qr', QRCodeModel2: 'qr',
+  MicroQRCode: 'qr', RMQRCode: 'qr', DataMatrix: 'datamatrix', PDF417: 'pdf417', CompactPDF417: 'pdf417', Aztec: 'aztec', AztecCode: 'aztec'
+};
+const READ_OPTS = { formats: [], tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true, maxNumberOfSymbols: 4, textMode: 'Plain' };
+
+/** Ergebnis des Lesers in Kartendaten umwandeln (Typ so, dass er beim Anzeigen wieder genauso aussieht). */
+function resultToCode(r) {
+  let number = r.text, format = WASM_MAP[r.format];
+  if (!format) format = r.symbology && /^(QR|DataMatrix|Aztec|PDF417|MaxiCode)/i.test(r.format) ? 'qr' : 'code128';
+  if (format === 'upce' && /^\d{12,13}$/.test(number)) {
+    const a = number.length === 13 ? number.slice(1) : number;
+    const e = upcaToUpce(a);
+    if (e) number = e; else { number = a; format = 'upca'; }
+  }
+  // EAN-13 mit führender 0 ist ein UPC-A (gleiches Strichbild) – als UPC-A mit 12 Ziffern ablegen
+  if (format === 'ean13' && /^0\d{12}$/.test(number)) { number = number.slice(1); format = 'upca'; }
+  if (format === 'upca' && /^0\d{12}$/.test(number)) number = number.slice(1);
+  return { number, format };
+}
+
+/** Die Bildpunkte eines Bildes/Canvas als ImageData (verkleinert auf max Pixel). */
+function toImageData(img, max = 2000, rect = [0, 0, 1, 1]) {
+  const w0 = img.naturalWidth || img.videoWidth || img.width, h0 = img.naturalHeight || img.videoHeight || img.height;
+  const sw = w0 * rect[2], sh = h0 * rect[3];
+  const s = Math.min(1, max / Math.max(sw, sh));
+  const c = document.createElement('canvas');
+  c.width = Math.round(sw * s); c.height = Math.round(sh * s);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, w0 * rect[0], h0 * rect[1], sw, sh, 0, 0, c.width, c.height);
+  return ctx.getImageData(0, 0, c.width, c.height);
+}
+
+/** Farben umkehren (für helle Codes auf dunklem Grund, die der Leser bei Strichcodes sonst übersieht). */
+function invertImageData(data) {
+  const d = data.data;
+  for (let i = 0; i < d.length; i += 4) { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; }
+  return data;
+}
+
+/** Größter gefundener Code gewinnt (kleine Codes im Hintergrund stören nicht). */
+function bestResult(results) {
+  const area = r => { const p = r.position; if (!p) return 0;
+    return Math.abs((p.topRight.x - p.topLeft.x) * (p.bottomLeft.y - p.topLeft.y)) + Math.hypot(p.topRight.x - p.topLeft.x, p.topRight.y - p.topLeft.y); };
+  return results.filter(r => r.isValid !== false && r.text).sort((a, b) => area(b) - area(a))[0] || null;
+}
+
+/** Sucht einen Barcode auf einem Foto/Screenshot (ganzes Bild in zwei Größen, dann Ausschnitte). */
 async function detectInImage(file) {
-  if (!ZX) return null;
+  if (!ZXW) return null;
   const url = URL.createObjectURL(file);
   try {
     const img = await loadImage(url);
-    const reader = makeReader();
     const attempts = [
-      [[0, 0, 1, 1], 1800], [[0, 0, 1, 1], 1000],
-      [[0, 0.15, 1, 0.5], 1600], [[0, 0.35, 1, 0.5], 1600], [[0, 0.5, 1, 0.5], 1600], [[0, 0, 1, 0.5], 1600],
-      [[0.05, 0.25, 0.9, 0.5], 2400],
-      [[0, 0, 1, 1], 1800, 90]
+      [2000, [0, 0, 1, 1]], [1000, [0, 0, 1, 1]],
+      [1600, [0, 0.15, 1, 0.5]], [1600, [0, 0.35, 1, 0.5]], [1600, [0, 0.5, 1, 0.5]], [1600, [0, 0, 1, 0.5]],
+      [2600, [0.05, 0.25, 0.9, 0.5]]
     ];
-    for (const [rect, max, rot] of attempts) {
+    attempts.push([2000, [0, 0, 1, 1], true]); // zuletzt: helle Striche auf dunklem Grund (Dunkelmodus)
+    for (const [max, rect, invert] of attempts) {
       try {
-        const r = await reader.decodeFromImageUrl(cropToDataURL(img, rect, max, rot || 0));
-        if (r) return resultToCode(r);
+        const data = toImageData(img, max, rect);
+        if (invert) invertImageData(data);
+        const best = bestResult(await ZXW.readBarcodes(data, READ_OPTS));
+        if (best) return resultToCode(best);
       } catch (e) { /* nächster Versuch */ }
     }
     return null;
@@ -432,10 +511,10 @@ async function analyzeScreenshot(file) {
   return { name: info.name, number, format, label: info.label, color, fromBarcode: !!code, fromText: !code && !!info.number };
 }
 
-/** Kamera-Scanner im Vollbild. */
+/** Kamera-Scanner im Vollbild. Liest laufend Bilder der Kamera; Strichcodes zählen erst, wenn sie zweimal gleich gelesen wurden. */
 function openScanner(hint = 'Barcode in den Rahmen halten') {
   return new Promise(resolve => {
-    if (!ZX || !navigator.mediaDevices?.getUserMedia) {
+    if (!ZXW || !navigator.mediaDevices?.getUserMedia) {
       toast('Kamera-Scanner wird hier nicht unterstützt.');
       return resolve(null);
     }
@@ -444,28 +523,49 @@ function openScanner(hint = 'Barcode in den Rahmen halten') {
     el.innerHTML = `<video playsinline muted autoplay></video><div class="frame"></div>
       <div class="bar"><div>${esc(hint)}</div><button type="button">Abbrechen</button></div>`;
     document.body.appendChild(el);
-    const reader = makeReader();
-    let done = false;
+    const video = el.querySelector('video');
+    let done = false, stream = null, last = null, round = 0;
     const finish = res => {
       if (done) return; done = true;
-      try { reader.reset(); } catch (e) {}
+      stream?.getTracks().forEach(t => t.stop());
       el.remove();
       resolve(res);
     };
     el.querySelector('button').onclick = () => finish(null);
-    reader.decodeFromConstraints(
-      { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
-      el.querySelector('video'),
-      (result) => {
-        if (result) {
-          if (navigator.vibrate) navigator.vibrate(60);
-          finish(resultToCode(result));
-        }
+    const loop = async () => {
+      if (done) return;
+      if (video.readyState >= 2 && video.videoWidth) {
+        try {
+          // Abwechselnd die Bildmitte (schnell, scharf) und das ganze Bild lesen
+          const rect = round++ % 2 ? [0, 0, 1, 1] : [0.1, 0.25, 0.8, 0.5];
+          const data = toImageData(video, 1280, rect);
+          if (round % 6 === 5) invertImageData(data); // ab und zu: helle Striche auf dunklem Display
+          const best = bestResult(await ZXW.readBarcodes(data, { ...READ_OPTS, maxNumberOfSymbols: 1 }));
+          if (best) {
+            const code = resultToCode(best);
+            const linear = fmt(code.format).linear;
+            if (!linear || (last && last.number === code.number && last.format === code.format)) {
+              if (navigator.vibrate) navigator.vibrate(60);
+              return finish(code);
+            }
+            last = code;
+          }
+        } catch (e) { /* weiter */ }
       }
-    ).catch(() => {
-      toast('Kein Kamerazugriff. Bitte in den Einstellungen erlauben.', 3500);
-      finish(null);
-    });
+      requestAnimationFrame(loop);
+    };
+    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } })
+      .then(s => {
+        stream = s;
+        if (done) return s.getTracks().forEach(t => t.stop());
+        video.srcObject = s;
+        video.play().catch(() => {});
+        loop();
+      })
+      .catch(() => {
+        toast('Kein Kamerazugriff. Bitte in den Einstellungen erlauben.', 3500);
+        finish(null);
+      });
   });
 }
 
@@ -954,8 +1054,13 @@ function fillCode(slot, card) {
     box.className = 'barcode-box ' + (f.linear ? 'linear' : (f.wide ? '' : 'square'));
     const canvas = document.createElement('canvas');
     box.appendChild(canvas);
-    if (drawBarcode(canvas, card.number, card.format, f.linear ? 3 : 6)) slot.appendChild(box);
-    else slot.innerHTML = `<div class="warn">⚠︎ Für diese Nummer kann kein ${esc(f.label)} erzeugt werden. Bitte unter „Bearbeiten“ den Barcode-Typ prüfen.</div>`;
+    slot.appendChild(box);
+    const inner = box.clientWidth - 32; // Innenabstand der weißen Fläche
+    const width = f.linear || f.wide ? inner : Math.min(inner, 250);
+    if (!drawBarcodeSharp(canvas, card.number, card.format, width > 50 ? width : 300)) {
+      box.remove();
+      slot.innerHTML = `<div class="warn">⚠︎ Für diese Nummer kann kein ${esc(f.label)} erzeugt werden. Bitte unter „Bearbeiten“ den Barcode-Typ prüfen.</div>`;
+    }
   } else if (card.front) {
     slot.innerHTML = `<img src="${card.front}" alt="" style="width:100%;border-radius:12px" data-view="front">`;
   }
@@ -1042,7 +1147,7 @@ function openSettingsMenu() {
       <button class="row action" id="restore">📂 Sicherung laden</button>
     </div>
     <p class="hint" style="margin-top:-8px">Letzte Sicherung: <b>${lastBackupText()}</b>. Deine Karten liegen nur auf diesem iPhone. Kartenfach erinnert dich einmal im Monat an eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
-    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.7</p>` });
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.8</p>` });
   $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
   $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
   $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
