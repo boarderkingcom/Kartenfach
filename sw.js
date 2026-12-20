@@ -1,5 +1,5 @@
-const CACHE = 'kartenfach-v10';
-const FILES = ['./', './index.html', './app.js', './style.css', './manifest.webmanifest',
+const CACHE = 'kartenfach-v11';
+const FILES = ['./', './index.html', './app.js', './design.js', './style.css', './manifest.webmanifest',
   './vendor/bwip-js.min.js', './vendor/zxing-wasm/zxing-reader.js', './vendor/zxing-wasm/zxing_reader.wasm',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
