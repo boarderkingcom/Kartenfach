@@ -174,7 +174,7 @@ const state = { cards: [], search: '', nearby: [], here: null, autoOpened: false
 function newCard(data = {}) {
   return {
     id: uid(), name: '', number: '', label: '', format: 'code128', color: '#0A84FF', notes: '',
-    front: null, back: null, favorite: false, useCount: 0, lastUsed: 0, stores: [],
+    design: 'auto', front: null, back: null, favorite: false, useCount: 0, lastUsed: 0, stores: [],
     createdAt: Date.now(), ...data
   };
 }
@@ -583,7 +583,8 @@ const b64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').
 const fromB64url = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 
 async function encodeShare(cards) {
-  const payload = { v: 1, cards: cards.map(c => ({ n: c.name, k: c.number, l: c.label || undefined, f: c.format, c: c.color, o: c.notes || undefined })) };
+  const payload = { v: 1, cards: cards.map(c => ({ n: c.name, k: c.number, l: c.label || undefined, f: c.format, c: c.color, o: c.notes || undefined,
+    d: c.design && c.design !== 'auto' ? c.design : undefined, p: c.palette?.length ? c.palette : undefined })) };
   const bytes = new TextEncoder().encode(JSON.stringify(payload));
   if (window.CompressionStream) {
     const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
@@ -604,7 +605,8 @@ async function decodeShare(code) {
     text = new TextDecoder().decode(bytes);
   }
   const data = JSON.parse(text);
-  return (data.cards || []).map(c => newCard({ name: c.n || 'Karte', number: c.k || '', label: c.l || '', format: c.f || 'code128', color: c.c || '#0A84FF', notes: c.o || '' }));
+  return (data.cards || []).map(c => newCard({ name: c.n || 'Karte', number: c.k || '', label: c.l || '', format: c.f || 'code128', color: c.c || '#0A84FF', notes: c.o || '',
+    design: c.d || 'auto', palette: Array.isArray(c.p) ? c.p.filter(x => /^#[0-9A-F]{6}$/i.test(x)) : undefined }));
 }
 
 async function shareCards(cards) {
@@ -741,9 +743,8 @@ function topCards() {
 /** Karte im Wallet-Stapel: oben Name, unten Nummer – im Stapel sieht man nur den Kopf. */
 function walletCardHTML(c) {
   const photo = c.front && fmt(c.format).id === 'none';
-  const fg = photo ? '#fff' : textColor(c.color);
   const style = photo ? `background-image:linear-gradient(rgba(0,0,0,.35),transparent 40%,rgba(0,0,0,.45)),url('${c.front}');color:#fff`
-    : `background-color:${esc(c.color)};color:${fg}`;
+    : designStyle(c).style;
   const right = (c.favorite ? '<span class="vip">VIP</span>' : '') + (c.stores?.length ? '<span class="pin">📍</span>' : '');
   const num = c.label || (c.number ? formatNumber(c.number) : '');
   return `<button class="wcard${photo ? ' photo' : ''}" data-open="${c.id}" data-swipe="${c.id}" style="${style}">
@@ -756,7 +757,7 @@ const cardsHTML = (list, extra = '') => settings.viewMode === 'list'
 
 function tileHTML(c) {
   const photo = c.front && fmt(c.format).id === 'none';
-  const style = photo ? `background-image:url('${c.front}');color:#fff` : `background:${esc(c.color)};color:${textColor(c.color)}`;
+  const style = photo ? `background-image:url('${c.front}');color:#fff` : designStyle(c).style;
   const badges = (c.favorite ? '<span class="vip">VIP</span>' : '') + (c.stores?.length ? ' 📍' : '');
   return `<button class="tile${photo ? ' photo' : ''}" data-open="${c.id}" data-swipe="${c.id}" style="${style}">
     <span class="badges">${badges}</span><span class="name">${esc(c.name)}</span></button>`;
@@ -925,7 +926,7 @@ async function openCard(id, { push = true, from = null } = {}) {
 function renderCard(card) {
   keepAwake(true);
   const f = fmt(card.format);
-  const fg = textColor(card.color);
+  const { style: faceStyle, fg } = designStyle(card);
   const app = $('#app');
   app.innerHTML = `
     <div class="show">
@@ -934,13 +935,13 @@ function renderCard(card) {
         <h2></h2>
         <button class="link-btn" id="edit" style="text-align:right">Bearbeiten</button>
       </div></header>
-      <div class="face" data-id="${card.id}" style="background-color:${esc(card.color)};color:${fg}">
+      <div class="face" data-id="${card.id}" style="${faceStyle}">
         <div class="title">${esc(card.name)} ${card.favorite ? '<span class="vip">VIP</span>' : ''}</div>
         <div id="code-slot" style="width:100%"></div>
         ${card.number ? `<div class="number">${esc(card.label || formatNumber(card.number))}</div>
           <button class="chip-btn" id="copy" style="color:${fg}">Nummer kopieren</button>` : ''}
       </div>
-      <p class="tip">Kasse scannt nicht? Bildschirmhelligkeit im Kontrollzentrum hochdrehen.</p>
+      <p class="tip">Kasse scannt nicht? Strichcode antippen (groß) und Helligkeit im Kontrollzentrum hochdrehen.</p>
       ${card.front || card.back ? `<div class="section-title" style="margin:14px 20px 6px">Fotos</div><div class="photos">
         ${card.front ? `<img src="${card.front}" data-view="front" alt="Vorderseite">` : ''}
         ${card.back ? `<img src="${card.back}" data-view="back" alt="Rückseite">` : ''}</div>` : ''}
@@ -1024,17 +1025,17 @@ async function openWidgetHelp(card) {
 /** Schnellansicht für einen Direktlink (#zeige=…), z. B. aus einem Kurzbefehl-Widget. */
 function renderQuick(card) {
   keepAwake(true);
-  const fg = textColor(card.color);
+  const { style: faceStyle } = designStyle(card);
   $('#app').innerHTML = `<div class="show">
       <header class="top"><div class="top-row">
         <button class="link-btn" id="all">‹ Alle Karten</button><h2></h2><span style="min-width:64px"></span>
       </div></header>
-      <div class="face" style="background-color:${esc(card.color)};color:${fg}">
+      <div class="face" style="${faceStyle}">
         <div class="title">${esc(card.name)}</div>
         <div id="code-slot" style="width:100%"></div>
         ${card.number ? `<div class="number">${esc(card.label || formatNumber(card.number))}</div>` : ''}
       </div>
-      <p class="tip">Kasse scannt nicht? Bildschirmhelligkeit im Kontrollzentrum hochdrehen.</p>
+      <p class="tip">Kasse scannt nicht? Strichcode antippen (groß) und Helligkeit im Kontrollzentrum hochdrehen.</p>
       <main><button class="btn secondary" id="save-quick">In Kartenfach speichern</button></main>
     </div>`;
   fillCode($('#code-slot'), card);
@@ -1060,10 +1061,57 @@ function fillCode(slot, card) {
     if (!drawBarcodeSharp(canvas, card.number, card.format, width > 50 ? width : 300)) {
       box.remove();
       slot.innerHTML = `<div class="warn">⚠︎ Für diese Nummer kann kein ${esc(f.label)} erzeugt werden. Bitte unter „Bearbeiten“ den Barcode-Typ prüfen.</div>`;
+      return;
     }
+    box.title = 'Antippen: groß für die Kasse';
+    box.onclick = () => openScanMode(card);
+    selfCheck(canvas, card).then(ok => {
+      if (ok === false && box.isConnected) box.insertAdjacentHTML('afterend',
+        `<div class="warn">⚠︎ Dieser Strichcode ließ sich beim Selbsttest nicht fehlerfrei zurücklesen. Bitte unter „Bearbeiten“ Nummer und Barcode-Typ mit der echten Karte vergleichen.</div>`);
+    });
   } else if (card.front) {
     slot.innerHTML = `<img src="${card.front}" alt="" style="width:100%;border-radius:12px" data-view="front">`;
   }
+}
+
+/** Liest den gezeichneten Code selbst wieder ein: true = stimmt, false = Fehler, null = nicht prüfbar. */
+async function selfCheck(canvas, card) {
+  if (!ZXW) return null;
+  try {
+    const want = prepareText(card.number, card.format);
+    const res = bestResult(await ZXW.readBarcodes(toImageData(canvas, 4000), READ_OPTS));
+    if (!res) return false;
+    const got = resultToCode(res);
+    const sameFormat = got.format === card.format || (card.format === 'upca' && got.format === 'ean13');
+    // EAN/UPC ohne Prüfziffer: bwip ergänzt sie, dann reicht der Anfang
+    const sameText = got.number === want || got.number.replace(/^0/, '') === want.replace(/^0/, '') ||
+      (/^(ean13|ean8|upca)$/.test(card.format) && !gtinValid(want) && got.number.startsWith(want));
+    return sameFormat && sameText;
+  } catch (e) { return null; }
+}
+
+/** Kassen-Ansicht: weißer Vollbildschirm, Code so groß wie sinnvoll, Bildschirm bleibt an. */
+function openScanMode(card) {
+  const f = fmt(card.format);
+  const v = document.createElement('div');
+  v.className = 'scanmode';
+  v.innerHTML = `<div class="scan-name">${esc(card.name)}</div><div class="scan-code"></div>
+    ${card.number ? `<div class="scan-number">${esc(card.label || formatNumber(card.number))}</div>` : ''}
+    <div class="scan-hint">Tipp: Helligkeit ganz hoch · Antippen zum Schließen</div>`;
+  document.body.appendChild(v);
+  const canvas = document.createElement('canvas');
+  v.querySelector('.scan-code').appendChild(canvas);
+  const dpr = window.devicePixelRatio || 1;
+  const vw = Math.min(window.innerWidth, document.documentElement.clientWidth || 9999);
+  if (!drawBarcode(canvas, card.number, card.format, 1)) { v.remove(); return; }
+  // ganze Gerätepixel pro Modul; Ruhezone kommt aus bwip (paddingwidth) plus weißem Rand
+  const target = f.linear || f.wide ? vw - 16 : Math.min(vw - 48, window.innerHeight * 0.5);
+  const scale = Math.max(1, Math.floor(target * dpr / canvas.width));
+  bwipjs.toCanvas(canvas, { ...barcodeOptions(card.number, card.format), scale });
+  canvas.style.width = canvas.width / dpr + 'px';
+  canvas.style.height = f.linear ? Math.min(220, Math.round(window.innerHeight * 0.3)) + 'px' : canvas.height / dpr + 'px';
+  keepAwake(true);
+  v.onclick = () => v.remove();
 }
 
 function formatNumber(n) {
@@ -1147,7 +1195,7 @@ function openSettingsMenu() {
       <button class="row action" id="restore">📂 Sicherung laden</button>
     </div>
     <p class="hint" style="margin-top:-8px">Letzte Sicherung: <b>${lastBackupText()}</b>. Deine Karten liegen nur auf diesem iPhone. Kartenfach erinnert dich einmal im Monat an eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
-    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.8</p>` });
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.10</p>` });
   $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
   $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
   $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
@@ -1211,6 +1259,8 @@ function openEditor(card, preset = {}) {
         <div class="row"><input id="name" placeholder="Shop suchen oder Name eingeben" value="${esc(d.name)}" style="font-weight:600"></div>
         ${isNew ? `<div class="chips" id="chips"></div>` : ''}
         <label class="row"><span class="lbl">Farbe</span><input type="color" id="color" value="${esc(d.color)}"></label>
+        <div class="row" style="display:block;padding-bottom:6px"><span class="lbl">Design</span>
+          <div class="designs" id="designs"></div></div>
       </div>
       <div class="section-title">Barcode</div>
       <div class="group">
@@ -1237,7 +1287,24 @@ function openEditor(card, preset = {}) {
       ${!isNew ? '<button class="btn danger" id="delete">Karte löschen</button>' : ''}`;
     updatePreview();
     drawChips();
+    drawDesigns();
     bind();
+  };
+
+  // Design-Auswahl: kleine Vorschau-Karten, Auswahl wird sofort gezeigt
+  const drawDesigns = () => {
+    const box = $('#designs', body); if (!box) return;
+    const cur = d.design || 'auto';
+    box.innerHTML = Object.keys(MOTIF_NAMES).map(id => {
+      const prev = designStyle({ ...d, design: id }).style;
+      return `<button class="dpick${id === cur ? ' on' : ''}" data-design="${id}" aria-pressed="${id === cur}">
+        <span class="dcard" style="${prev}">${esc((d.name || 'K').trim().slice(0, 1).toUpperCase())}</span><span class="dname">${MOTIF_NAMES[id]}</span></button>`;
+    }).join('');
+    box.querySelectorAll('[data-design]').forEach(b => (b.onclick = () => { d.design = b.dataset.design; drawDesigns(); }));
+  };
+  const refreshPalette = async () => {
+    d.palette = d.front ? await extractPalette(d.front) : [];
+    drawDesigns();
   };
 
   // Shop-Katalog: beim Tippen passende Shops vorschlagen (Name + Farbe)
@@ -1246,7 +1313,7 @@ function openEditor(card, preset = {}) {
     const list = catalogMatches(d.name);
     box.innerHTML = list.map(([n, c]) => `<button class="chip" data-sug="${esc(n)}" style="background:${c};color:${textColor(c)}">${esc(n)}</button>`).join('');
     box.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => {
-      sync(); d.name = b.dataset.sug; d.color = suggestedColor(d.name) || d.color; render();
+      sync(); d.name = b.dataset.sug; d.color = suggestedColor(d.name) || d.color; d.design = 'auto'; render();
       if (!d.number) $('#number', body)?.focus();
     }));
   };
@@ -1283,7 +1350,9 @@ function openEditor(card, preset = {}) {
     $('#name', body).onchange = () => {
       d.name = $('#name', body).value;
       const c = suggestedColor(d.name); if (c && isNew) { d.color = c; $('#color', body).value = c; }
+      drawDesigns();
     };
+    $('#color', body).oninput = () => { d.color = $('#color', body).value; drawDesigns(); };
     $('#name', body).oninput = () => { d.name = $('#name', body).value; drawChips(); };
     $('#scan', body).onclick = async () => {
       sync(); const code = await openScanner();
@@ -1299,6 +1368,7 @@ function openEditor(card, preset = {}) {
     body.querySelectorAll('[data-photo]').forEach(b => (b.onclick = async () => {
       sync(); const [file] = await pickFiles(); if (!file) return;
       d[b.dataset.photo] = await imageToDataURL(file);
+      if (b.dataset.photo === 'front') refreshPalette();
       if (!d.number) { const code = await detectInImage(file); if (code) { d.number = code.number; d.format = code.format; formatTouched = true; toast('Barcode auf dem Foto erkannt ✓'); } }
       render();
     }));
@@ -1313,6 +1383,7 @@ function openEditor(card, preset = {}) {
     sync();
     if (!d.name.trim()) { toast('Bitte einen Namen eingeben.'); $('#name', body).focus(); return; }
     d.name = d.name.trim();
+    if (d.front && !d.palette) d.palette = await extractPalette(d.front);
     await saveCard(d);
     close();
     if (isNew) { renderList(); toast('Karte gespeichert ✓'); }
@@ -1493,4 +1564,13 @@ async function handleIncomingLink() {
   if (!/#zeige=/.test(location.hash)) renderList();
   await handleIncomingLink();
   checkNearby();
+  addPalettes();
 })();
+
+/** Einmalig: Logo-Farben aus vorhandenen Kartenfotos lesen (für Karten ohne bekannte Marke). */
+async function addPalettes() {
+  const todo = state.cards.filter(c => c.front && !c.palette && !brandStyle(c.name));
+  if (!todo.length) return;
+  for (const c of todo) { c.palette = await extractPalette(c.front); await db.put(c); }
+  if (!history.state?.card && !$('.sheet-backdrop')) renderList();
+}
