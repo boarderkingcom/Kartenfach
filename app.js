@@ -940,7 +940,7 @@ function renderCard(card) {
         ${card.number ? `<div class="number">${esc(card.label || formatNumber(card.number))}</div>
           <button class="chip-btn" id="copy" style="color:${fg}">Nummer kopieren</button>` : ''}
       </div>
-      <p class="tip">Kasse scannt nicht? Bildschirmhelligkeit im Kontrollzentrum hochdrehen.</p>
+      <p class="tip">Kasse scannt nicht? Strichcode antippen (groß) und Helligkeit im Kontrollzentrum hochdrehen.</p>
       ${card.front || card.back ? `<div class="section-title" style="margin:14px 20px 6px">Fotos</div><div class="photos">
         ${card.front ? `<img src="${card.front}" data-view="front" alt="Vorderseite">` : ''}
         ${card.back ? `<img src="${card.back}" data-view="back" alt="Rückseite">` : ''}</div>` : ''}
@@ -1034,7 +1034,7 @@ function renderQuick(card) {
         <div id="code-slot" style="width:100%"></div>
         ${card.number ? `<div class="number">${esc(card.label || formatNumber(card.number))}</div>` : ''}
       </div>
-      <p class="tip">Kasse scannt nicht? Bildschirmhelligkeit im Kontrollzentrum hochdrehen.</p>
+      <p class="tip">Kasse scannt nicht? Strichcode antippen (groß) und Helligkeit im Kontrollzentrum hochdrehen.</p>
       <main><button class="btn secondary" id="save-quick">In Kartenfach speichern</button></main>
     </div>`;
   fillCode($('#code-slot'), card);
@@ -1060,10 +1060,57 @@ function fillCode(slot, card) {
     if (!drawBarcodeSharp(canvas, card.number, card.format, width > 50 ? width : 300)) {
       box.remove();
       slot.innerHTML = `<div class="warn">⚠︎ Für diese Nummer kann kein ${esc(f.label)} erzeugt werden. Bitte unter „Bearbeiten“ den Barcode-Typ prüfen.</div>`;
+      return;
     }
+    box.title = 'Antippen: groß für die Kasse';
+    box.onclick = () => openScanMode(card);
+    selfCheck(canvas, card).then(ok => {
+      if (ok === false && box.isConnected) box.insertAdjacentHTML('afterend',
+        `<div class="warn">⚠︎ Dieser Strichcode ließ sich beim Selbsttest nicht fehlerfrei zurücklesen. Bitte unter „Bearbeiten“ Nummer und Barcode-Typ mit der echten Karte vergleichen.</div>`);
+    });
   } else if (card.front) {
     slot.innerHTML = `<img src="${card.front}" alt="" style="width:100%;border-radius:12px" data-view="front">`;
   }
+}
+
+/** Liest den gezeichneten Code selbst wieder ein: true = stimmt, false = Fehler, null = nicht prüfbar. */
+async function selfCheck(canvas, card) {
+  if (!ZXW) return null;
+  try {
+    const want = prepareText(card.number, card.format);
+    const res = bestResult(await ZXW.readBarcodes(toImageData(canvas, 4000), READ_OPTS));
+    if (!res) return false;
+    const got = resultToCode(res);
+    const sameFormat = got.format === card.format || (card.format === 'upca' && got.format === 'ean13');
+    // EAN/UPC ohne Prüfziffer: bwip ergänzt sie, dann reicht der Anfang
+    const sameText = got.number === want || got.number.replace(/^0/, '') === want.replace(/^0/, '') ||
+      (/^(ean13|ean8|upca)$/.test(card.format) && !gtinValid(want) && got.number.startsWith(want));
+    return sameFormat && sameText;
+  } catch (e) { return null; }
+}
+
+/** Kassen-Ansicht: weißer Vollbildschirm, Code so groß wie sinnvoll, Bildschirm bleibt an. */
+function openScanMode(card) {
+  const f = fmt(card.format);
+  const v = document.createElement('div');
+  v.className = 'scanmode';
+  v.innerHTML = `<div class="scan-name">${esc(card.name)}</div><div class="scan-code"></div>
+    ${card.number ? `<div class="scan-number">${esc(card.label || formatNumber(card.number))}</div>` : ''}
+    <div class="scan-hint">Tipp: Helligkeit ganz hoch · Antippen zum Schließen</div>`;
+  document.body.appendChild(v);
+  const canvas = document.createElement('canvas');
+  v.querySelector('.scan-code').appendChild(canvas);
+  const dpr = window.devicePixelRatio || 1;
+  const vw = Math.min(window.innerWidth, document.documentElement.clientWidth || 9999);
+  if (!drawBarcode(canvas, card.number, card.format, 1)) { v.remove(); return; }
+  // ganze Gerätepixel pro Modul; Ruhezone kommt aus bwip (paddingwidth) plus weißem Rand
+  const target = f.linear || f.wide ? vw - 16 : Math.min(vw - 48, window.innerHeight * 0.5);
+  const scale = Math.max(1, Math.floor(target * dpr / canvas.width));
+  bwipjs.toCanvas(canvas, { ...barcodeOptions(card.number, card.format), scale });
+  canvas.style.width = canvas.width / dpr + 'px';
+  canvas.style.height = f.linear ? Math.min(220, Math.round(window.innerHeight * 0.3)) + 'px' : canvas.height / dpr + 'px';
+  keepAwake(true);
+  v.onclick = () => v.remove();
 }
 
 function formatNumber(n) {
@@ -1147,7 +1194,7 @@ function openSettingsMenu() {
       <button class="row action" id="restore">📂 Sicherung laden</button>
     </div>
     <p class="hint" style="margin-top:-8px">Letzte Sicherung: <b>${lastBackupText()}</b>. Deine Karten liegen nur auf diesem iPhone. Kartenfach erinnert dich einmal im Monat an eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
-    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.8</p>` });
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.9</p>` });
   $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
   $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
   $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
