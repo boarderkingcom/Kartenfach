@@ -122,7 +122,13 @@ const BRAND_STYLE = {
 };
 
 // ---------- Farbhilfen ----------
-const hexRgb = h => { const v = parseInt((h || '#0A84FF').replace('#', '').padEnd(6, '0').slice(0, 6), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
+const isHexColor = value => typeof value === 'string' && /^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(value);
+const hexColor = (value, fallback = '#0A84FF') => {
+  if (!isHexColor(value)) return fallback;
+  const h = value.slice(1);
+  return '#' + (h.length === 3 ? h.replace(/./g, c => c + c) : h);
+};
+const hexRgb = h => { const v = parseInt(hexColor(h).replace('#', ''), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
 const rgbHex = (r, g, b) => '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase();
 const mix = (h1, h2, t) => { const a = hexRgb(h1), b = hexRgb(h2); return rgbHex(...a.map((v, i) => v + (b[i] - v) * t)); };
 const lum = h => { const [r, g, b] = hexRgb(h); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
@@ -132,7 +138,7 @@ const svgEsc = s => String(s).replace(/[^#0-9A-Fa-f]/g, '');
 
 /** Bekannte Marke zum Kartennamen (wie bei der Farbvorschlag-Suche). */
 function brandStyle(name) {
-  const n = (name || '').trim().toLowerCase();
+  const n = typeof name === 'string' ? name.trim().toLowerCase() : '';
   if (!n) return null;
   if (BRAND_STYLE[n]) return BRAND_STYLE[n];
   const keys = Object.keys(BRAND_STYLE).sort((a, b) => b.length - a.length);
@@ -143,9 +149,9 @@ function brandStyle(name) {
 
 /** Fertiges Design einer Karte: Grundfarbe, Textfarbe, Motiv, Akzente. */
 function cardDesign(card) {
-  const base = card.color || '#0A84FF';
+  const base = hexColor(card.color);
   const fg = textColor(base);
-  const choice = card.design || 'auto';
+  const choice = card.design === 'plain' || (typeof card.design === 'string' && Object.prototype.hasOwnProperty.call(MOTIFS, card.design)) ? card.design : 'auto';
   if (choice === 'plain') return { base, fg, motif: null };
   const brand = brandStyle(card.name);
   // Markenfarben nur übernehmen, wenn die Kartenfarbe noch zur Marke passt (sonst hat jemand bewusst umgefärbt)
@@ -153,7 +159,7 @@ function cardDesign(card) {
   let a, b, c, motif;
   if (brandFits) { [, a, b, motif, c] = brand; }
   else {
-    const pal = (card.palette || []).filter(p => colorDist(p, base) > 70);
+    const pal = (Array.isArray(card.palette) ? card.palette : []).filter(p => isHexColor(p) && colorDist(p, base) > 70);
     const soft = lum(base) > 0.65 ? mix(base, '#000000', 0.22) : mix(base, '#FFFFFF', 0.28);
     a = pal[0] || soft;
     b = pal[1] || (lum(base) > 0.65 ? mix(base, '#000000', 0.4) : mix(base, '#000000', 0.3));
