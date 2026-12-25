@@ -131,7 +131,7 @@ main { padding: 8px 16px 24px; }
 /* ---------- Wallet-Stil (1.7) ---------- */
 main { max-width: 600px; margin: 0 auto; }
 .stack { --ch: calc(min(100vw - 32px, 568px) / 1.586); display: flex; flex-direction: column; padding-bottom: 4px; }
-.wcard { position: relative; height: var(--ch); width: 100%; flex: none; border-radius: 14px; padding: 13px 16px 14px;
+.wcard { position: relative; height: var(--ch); width: 100%; flex: none; border-radius: 18px; padding: 13px 16px 14px;
   display: flex; flex-direction: column; justify-content: space-between; text-align: left;
   background-image: linear-gradient(155deg, rgba(255,255,255,.18), rgba(255,255,255,0) 45%, rgba(0,0,0,.12));
   background-size: cover; background-position: center;
@@ -146,7 +146,7 @@ main { max-width: 600px; margin: 0 auto; }
 .wcard[data-hint="vip"] { box-shadow: 0 0 0 3px #ffcc00, 0 -3px 12px rgba(0,0,0,.22); }
 .wcard[data-hint="remove"] { box-shadow: 0 0 0 3px var(--danger), 0 -3px 12px rgba(0,0,0,.22); opacity: .9; }
 .face { background-image: linear-gradient(155deg, rgba(255,255,255,.18), rgba(255,255,255,0) 45%, rgba(0,0,0,.12));
-  box-shadow: 0 10px 30px rgba(0,0,0,.25); border-radius: 18px; max-width: 568px; align-self: center; width: calc(100% - 32px); margin: 8px auto; }
+  box-shadow: 0 10px 30px rgba(0,0,0,.25); border-radius: 22px; max-width: 568px; align-self: center; width: calc(100% - 32px); margin: 8px auto; }
 .show > main, .show > .photos, .show > .tip { width: 100%; max-width: 600px; align-self: center; }
 .banner { border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .qr-box { background: #fff; border-radius: 18px; padding: 18px; display: grid; place-items: center; }

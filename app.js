@@ -60,7 +60,7 @@ const BRANDS = [
 ];
 /** Shop-Katalog ohne doppelte Einträge, für die Suche beim Hinzufügen. */
 const CATALOG = [...new Map(BRANDS.map(b => [b[0].toLowerCase(), b])).values()];
-const norm = t => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+const norm = t => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
 function catalogMatches(q, max = 12) {
   const n = norm(q);
   if (!n) return SUGGESTIONS;
@@ -73,7 +73,7 @@ function catalogMatches(q, max = 12) {
   return [...starts, ...contains].slice(0, max);
 }
 const suggestedColor = name => {
-  const n = (name || '').trim().toLowerCase();
+  const n = String(name ?? '').trim().toLowerCase();
   if (!n) return null;
   const hit = BRANDS.find(([s]) => s.toLowerCase() === n) ||
     BRANDS.find(([s]) => n.length > 2 && (s.toLowerCase().startsWith(n) || n.startsWith(s.toLowerCase())));
@@ -96,12 +96,16 @@ function findBrand(text) {
 // ---------- Hilfsfunktionen ----------
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const textValue = (value, fallback = '') => typeof value === 'string' ? value : fallback;
+const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(value) ? value : null;
+const safeImageUrl = value => typeof value === 'string' &&
+  /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : null;
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
 
 function textColor(hex) {
-  const v = parseInt((hex || '#0A84FF').replace('#', ''), 16);
+  const v = parseInt(hexColor(hex).replace('#', ''), 16);
   const r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.65 ? '#000' : '#fff';
 }
@@ -172,11 +176,31 @@ const db = {
 const state = { cards: [], search: '', nearby: [], here: null, autoOpened: false };
 
 function newCard(data = {}) {
-  return {
-    id: uid(), name: '', number: '', label: '', format: 'code128', color: '#0A84FF', notes: '',
-    design: 'auto', front: null, back: null, favorite: false, useCount: 0, lastUsed: 0, stores: [],
-    createdAt: Date.now(), ...data
+  const c = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const name = textValue(c.name);
+  const card = {
+    id: safeId(c.id) || uid(),
+    name,
+    number: textValue(c.number),
+    label: textValue(c.label),
+    format: FORMATS.some(f => f.id === c.format) ? c.format : 'code128',
+    color: hexColor(c.color, suggestedColor(name) || '#0A84FF'),
+    notes: textValue(c.notes),
+    design: typeof c.design === 'string' && Object.prototype.hasOwnProperty.call(MOTIF_NAMES, c.design) ? c.design : 'auto',
+    front: safeImageUrl(c.front),
+    back: safeImageUrl(c.back),
+    favorite: c.favorite === true,
+    archived: c.archived === true,
+    useCount: Number.isFinite(c.useCount) && c.useCount >= 0 ? c.useCount : 0,
+    lastUsed: Number.isFinite(c.lastUsed) && c.lastUsed >= 0 ? c.lastUsed : 0,
+    stores: Array.isArray(c.stores) ? c.stores.filter(s => s && typeof s === 'object' && !Array.isArray(s) &&
+      Number.isFinite(s.lat) && Number.isFinite(s.lon)).map(s => ({ lat: s.lat, lon: s.lon, name: textValue(s.name) })) : [],
+    createdAt: Number.isFinite(c.createdAt) && c.createdAt >= 0 ? c.createdAt : Date.now(),
+    palette: Array.isArray(c.palette) ? c.palette.filter(isHexColor).slice(0, 3) : null
   };
+  if (c._noCode === true) card._noCode = true;
+  if (c._fromText === true) card._fromText = true;
+  return card;
 }
 async function saveCard(card) {
   const i = state.cards.findIndex(c => c.id === card.id);
@@ -605,8 +629,12 @@ async function decodeShare(code) {
     text = new TextDecoder().decode(bytes);
   }
   const data = JSON.parse(text);
-  return (data.cards || []).map(c => newCard({ name: c.n || 'Karte', number: c.k || '', label: c.l || '', format: c.f || 'code128', color: c.c || '#0A84FF', notes: c.o || '',
-    design: c.d || 'auto', palette: Array.isArray(c.p) ? c.p.filter(x => /^#[0-9A-F]{6}$/i.test(x)) : undefined }));
+  if (!data || !Array.isArray(data.cards)) throw new Error('Invalid share');
+  return data.cards.map(c => {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) throw new Error('Invalid card');
+    return newCard({ name: c.n || 'Karte', number: c.k || '', label: c.l || '', format: c.f || 'code128', color: c.c, notes: c.o || '',
+      design: c.d || 'auto', palette: Array.isArray(c.p) ? c.p : undefined });
+  });
 }
 
 async function shareCards(cards) {
@@ -699,14 +727,22 @@ function lastBackupText() {
   return d === 0 ? 'heute' : d === 1 ? 'gestern' : `vor ${d} Tagen`;
 }
 
+function cardsFromBackup(data) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.cards) ||
+    (data.kartenfach !== undefined && data.kartenfach !== 1)) throw new Error('Invalid backup');
+  return data.cards.map(c => {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) throw new Error('Invalid card');
+    return newCard({ ...c, id: uid() });
+  });
+}
+
 function importBackupFile() {
   const input = document.createElement('input');
   input.type = 'file'; input.accept = 'application/json,.json';
   input.onchange = async () => {
     const file = input.files?.[0]; if (!file) return;
     try {
-      const data = JSON.parse(await file.text());
-      const cards = (data.cards || []).map(c => newCard({ ...c, id: uid() }));
+      const cards = cardsFromBackup(JSON.parse(await file.text()));
       openImportReview(cards, { title: 'Sicherung laden' });
     } catch (e) { toast('Die Datei ist keine Kartenfach-Sicherung.'); }
   };
@@ -742,12 +778,13 @@ function topCards() {
 
 /** Karte im Wallet-Stapel: oben Name, unten Nummer – im Stapel sieht man nur den Kopf. */
 function walletCardHTML(c) {
-  const photo = c.front && fmt(c.format).id === 'none';
-  const style = photo ? `background-image:linear-gradient(rgba(0,0,0,.35),transparent 40%,rgba(0,0,0,.45)),url('${c.front}');color:#fff`
+  const front = safeImageUrl(c.front);
+  const photo = front && fmt(c.format).id === 'none';
+  const style = photo ? `background-color:${hexColor(c.color)};background-image:linear-gradient(rgba(0,0,0,.35),transparent 40%,rgba(0,0,0,.45)),url('${front}');color:#fff`
     : designStyle(c).style;
   const right = (c.favorite ? '<span class="vip">VIP</span>' : '') + (c.stores?.length ? '<span class="pin">📍</span>' : '');
   const num = c.label || (c.number ? formatNumber(c.number) : '');
-  return `<button class="wcard${photo ? ' photo' : ''}" data-open="${c.id}" data-swipe="${c.id}" style="${style}">
+  return `<button class="wcard${photo ? ' photo' : ''}" data-open="${esc(c.id)}" data-swipe="${esc(c.id)}" style="${style}">
     <span class="whead"><span class="name">${esc(c.name)}</span><span class="wright">${right}</span></span>
     <span class="wfoot">${esc(num)}</span></button>`;
 }
@@ -756,10 +793,11 @@ const cardsHTML = (list, extra = '') => settings.viewMode === 'list'
   : `<div class="stack" ${extra}>${list.map(walletCardHTML).join('')}</div>`;
 
 function tileHTML(c) {
-  const photo = c.front && fmt(c.format).id === 'none';
-  const style = photo ? `background-image:url('${c.front}');color:#fff` : designStyle(c).style;
+  const front = safeImageUrl(c.front);
+  const photo = front && fmt(c.format).id === 'none';
+  const style = photo ? `background-color:${hexColor(c.color)};background-image:url('${front}');color:#fff` : designStyle(c).style;
   const badges = (c.favorite ? '<span class="vip">VIP</span>' : '') + (c.stores?.length ? ' 📍' : '');
-  return `<button class="tile${photo ? ' photo' : ''}" data-open="${c.id}" data-swipe="${c.id}" style="${style}">
+  return `<button class="tile${photo ? ' photo' : ''}" data-open="${esc(c.id)}" data-swipe="${esc(c.id)}" style="${style}">
     <span class="badges">${badges}</span><span class="name">${esc(c.name)}</span></button>`;
 }
 
@@ -881,10 +919,10 @@ function openArchive() {
   const draw = () => {
     const items = state.cards.filter(c => c.archived).sort((a, b) => a.name.localeCompare(b.name, 'de'));
     body.innerHTML = items.length ? `<div class="group">${items.map(c => `<div class="row">
-        <span class="thumb" style="background:${esc(c.color)};width:46px;height:30px"></span>
+        <span class="thumb" style="background:${hexColor(c.color)};width:46px;height:30px"></span>
         <span class="lbl">${esc(c.name)}</span>
-        <button class="link-btn" data-restore="${c.id}" style="min-width:0">Zurückholen</button>
-        <button class="link-btn" data-del="${c.id}" style="min-width:0;color:var(--danger)">Löschen</button></div>`).join('')}</div>
+        <button class="link-btn" data-restore="${esc(c.id)}" style="min-width:0">Zurückholen</button>
+        <button class="link-btn" data-del="${esc(c.id)}" style="min-width:0;color:var(--danger)">Löschen</button></div>`).join('')}</div>
       <p class="hint">Archivierte Karten sind ausgeblendet, bleiben aber gespeichert.</p>` : '<p class="hint" style="margin:0 6px">Das Archiv ist leer.</p>';
     body.querySelectorAll('[data-restore]').forEach(b => (b.onclick = async () => {
       const c = state.cards.find(x => x.id === b.dataset.restore); c.archived = false; await saveCard(c); draw(); renderList(); toast(`${c.name} ist zurück`);
@@ -926,6 +964,8 @@ async function openCard(id, { push = true, from = null } = {}) {
 function renderCard(card) {
   keepAwake(true);
   const f = fmt(card.format);
+  const front = safeImageUrl(card.front);
+  const back = safeImageUrl(card.back);
   const { style: faceStyle, fg } = designStyle(card);
   const app = $('#app');
   app.innerHTML = `
@@ -935,16 +975,16 @@ function renderCard(card) {
         <h2></h2>
         <button class="link-btn" id="edit" style="text-align:right">Bearbeiten</button>
       </div></header>
-      <div class="face" data-id="${card.id}" style="${faceStyle}">
+      <div class="face" data-id="${esc(card.id)}" style="${faceStyle}">
         <div class="title">${esc(card.name)} ${card.favorite ? '<span class="vip">VIP</span>' : ''}</div>
         <div id="code-slot" style="width:100%"></div>
         ${card.number ? `<div class="number">${esc(card.label || formatNumber(card.number))}</div>
           <button class="chip-btn" id="copy" style="color:${fg}">Nummer kopieren</button>` : ''}
       </div>
       <p class="tip">Kasse scannt nicht? Strichcode antippen (groß) und Helligkeit im Kontrollzentrum hochdrehen.</p>
-      ${card.front || card.back ? `<div class="section-title" style="margin:14px 20px 6px">Fotos</div><div class="photos">
-        ${card.front ? `<img src="${card.front}" data-view="front" alt="Vorderseite">` : ''}
-        ${card.back ? `<img src="${card.back}" data-view="back" alt="Rückseite">` : ''}</div>` : ''}
+      ${front || back ? `<div class="section-title" style="margin:14px 20px 6px">Fotos</div><div class="photos">
+        ${front ? `<img src="${front}" data-view="front" alt="Vorderseite">` : ''}
+        ${back ? `<img src="${back}" data-view="back" alt="Rückseite">` : ''}</div>` : ''}
       ${card.notes ? `<main><div class="section-title">Notizen</div><div class="group"><div class="row" style="white-space:pre-wrap">${esc(card.notes)}</div></div></main>` : ''}
       <main>
         <div class="section-title">Filialen</div>
@@ -1069,8 +1109,8 @@ function fillCode(slot, card) {
       if (ok === false && box.isConnected) box.insertAdjacentHTML('afterend',
         `<div class="warn">⚠︎ Dieser Strichcode ließ sich beim Selbsttest nicht fehlerfrei zurücklesen. Bitte unter „Bearbeiten“ Nummer und Barcode-Typ mit der echten Karte vergleichen.</div>`);
     });
-  } else if (card.front) {
-    slot.innerHTML = `<img src="${card.front}" alt="" style="width:100%;border-radius:12px" data-view="front">`;
+  } else if (safeImageUrl(card.front)) {
+    slot.innerHTML = `<img src="${safeImageUrl(card.front)}" alt="" style="width:100%;border-radius:12px" data-view="front">`;
   }
 }
 
@@ -1119,10 +1159,11 @@ function formatNumber(n) {
 }
 
 function openViewer(src) {
-  if (!src) return;
+  const url = safeImageUrl(src);
+  if (!url) return;
   const v = document.createElement('div');
   v.className = 'viewer';
-  v.innerHTML = `<img src="${src}" alt=""><button aria-label="Schließen">✕</button>`;
+  v.innerHTML = `<img src="${url}" alt=""><button aria-label="Schließen">✕</button>`;
   v.onclick = () => v.remove();
   document.body.appendChild(v);
 }
@@ -1195,7 +1236,7 @@ function openSettingsMenu() {
       <button class="row action" id="restore">📂 Sicherung laden</button>
     </div>
     <p class="hint" style="margin-top:-8px">Letzte Sicherung: <b>${lastBackupText()}</b>. Deine Karten liegen nur auf diesem iPhone. Kartenfach erinnert dich einmal im Monat an eine Sicherung, z.&nbsp;B. in iCloud Drive.</p>
-    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.10</p>` });
+    <p class="hint">${state.cards.length} Karten gespeichert · Kartenfach Web 1.11</p>` });
   $('#auto', s.body).onchange = e => (settings.autoOpen = e.target.checked);
   $('#listmode', s.body).onchange = e => { settings.viewMode = e.target.checked ? 'list' : 'grid'; renderList(); };
   $('#share-all', s.body).onclick = () => { s.close(); openSharePicker(); };
@@ -1208,7 +1249,7 @@ function openSettingsMenu() {
 function openSharePicker() {
   const body = document.createElement('div');
   body.innerHTML = `<p class="hint" style="margin:0 6px 12px">Wähle die Karten aus. Danach zeigst du sie als QR-Code oder schickst einen Link. Fotos werden nicht mitgeschickt.</p>
-    <div class="group">${sortedCards().map(c => `<label class="row"><input type="checkbox" class="switch" value="${c.id}" checked><span class="lbl">${esc(c.name)}</span></label>`).join('')}</div>
+    <div class="group">${sortedCards().map(c => `<label class="row"><input type="checkbox" class="switch" value="${esc(c.id)}" checked><span class="lbl">${esc(c.name)}</span></label>`).join('')}</div>
     <div class="sticky-actions"><button class="btn primary" id="as-qr">QR-Code zeigen (Handy daneben)</button>
     <button class="btn secondary" id="as-link">Als Link schicken (WhatsApp, Nachrichten)</button></div>`;
   const s = openSheet({ title: 'Karten teilen', body });
@@ -1246,8 +1287,7 @@ function openReceive() {
 // ---------- Bearbeiten ----------
 function openEditor(card, preset = {}) {
   const isNew = !card;
-  const d = isNew ? newCard(preset) : { ...card, stores: [...(card.stores || [])] };
-  if (isNew && preset.number && !preset.color) d.color = '#0A84FF';
+  const d = isNew ? newCard(preset) : newCard(card);
   const body = document.createElement('div');
   // Bei Scan/Foto ist der Typ bekannt; beim Eintippen wird er automatisch vorgeschlagen.
   let formatTouched = !!preset.number || !isNew;
@@ -1257,8 +1297,8 @@ function openEditor(card, preset = {}) {
     body.innerHTML = `
       <div class="group">
         <div class="row"><input id="name" placeholder="Shop suchen oder Name eingeben" value="${esc(d.name)}" style="font-weight:600"></div>
-        ${isNew ? `<div class="chips" id="chips"></div>` : ''}
-        <label class="row"><span class="lbl">Farbe</span><input type="color" id="color" value="${esc(d.color)}"></label>
+        <div class="chips" id="chips"></div>
+        <label class="row"><span class="lbl">Farbe / Unternehmensfarbe</span><input type="color" id="color" value="${esc(d.color)}"></label>
         <div class="row" style="display:block;padding-bottom:6px"><span class="lbl">Design</span>
           <div class="designs" id="designs"></div></div>
       </div>
@@ -1275,12 +1315,15 @@ function openEditor(card, preset = {}) {
       <p class="hint">Am einfachsten: scannen. Nummer und Typ werden dann automatisch übernommen.</p>
       <div class="section-title">Fotos der Karte</div>
       <div class="group">
-        ${['front', 'back'].map(side => `<div class="row">
-          ${d[side] ? `<img class="thumb" src="${d[side]}" alt="">` : '<span class="thumb"></span>'}
+        ${['front', 'back'].map(side => {
+          const src = safeImageUrl(d[side]);
+          return `<div class="row">
+          ${src ? `<img class="thumb" src="${src}" alt="">` : '<span class="thumb"></span>'}
           <span class="lbl">${side === 'front' ? 'Vorderseite' : 'Rückseite'}</span>
-          <button class="link-btn" data-photo="${side}" style="min-width:0">${d[side] ? 'Ändern' : 'Hinzufügen'}</button>
-          ${d[side] ? `<button class="link-btn" data-rm="${side}" style="min-width:0;color:var(--danger)">✕</button>` : ''}
-        </div>`).join('')}
+          <button class="link-btn" data-photo="${side}" style="min-width:0">${src ? 'Ändern' : 'Hinzufügen'}</button>
+          ${src ? `<button class="link-btn" data-rm="${side}" style="min-width:0;color:var(--danger)">✕</button>` : ''}
+        </div>`;
+        }).join('')}
       </div>
       <div class="section-title">Notizen</div>
       <div class="group"><div class="row"><textarea id="notes" placeholder="z. B. PIN, Kundennummer, Hinweise">${esc(d.notes)}</textarea></div></div>
@@ -1349,7 +1392,7 @@ function openEditor(card, preset = {}) {
     $('#format', body).onchange = () => { formatTouched = true; d.format = $('#format', body).value; updatePreview(); };
     $('#name', body).onchange = () => {
       d.name = $('#name', body).value;
-      const c = suggestedColor(d.name); if (c && isNew) { d.color = c; $('#color', body).value = c; }
+      const c = suggestedColor(d.name); if (c && (isNew || d.color === '#0A84FF')) { d.color = c; $('#color', body).value = c; }
       drawDesigns();
     };
     $('#color', body).oninput = () => { d.color = $('#color', body).value; drawDesigns(); };
@@ -1447,7 +1490,7 @@ function openImportReview(cards, { title, needNames = false }) {
     <div class="group">${items.map((it, i) => `
       <div class="import-item">
         <input type="checkbox" class="switch" data-inc="${i}" ${it.include ? 'checked' : ''}>
-        ${it.card.front ? `<img class="thumb" src="${it.card.front}" alt="">` : `<span class="thumb" style="background:${esc(it.card.color)}"></span>`}
+        ${safeImageUrl(it.card.front) ? `<img class="thumb" src="${safeImageUrl(it.card.front)}" alt="">` : `<span class="thumb" style="background:${hexColor(it.card.color)}"></span>`}
         <div class="fields">
           <input data-name="${i}" list="sug" placeholder="Name der Karte" value="${esc(it.card.name)}">
           <input data-num="${i}" class="mono" placeholder="Barcode-Inhalt" value="${esc(it.card.number)}" autocorrect="off" spellcheck="false">
@@ -1553,7 +1596,9 @@ async function handleIncomingLink() {
 (async function start() {
   try {
     await db.open();
-    state.cards = await db.all();
+    state.cards = (await db.all())
+      .filter(c => c && typeof c === 'object' && !Array.isArray(c))
+      .map(c => newCard(c));
   } catch (e) {
     $('#app').innerHTML = '<div class="empty"><h3>Speicher nicht verfügbar</h3><p>Bitte Kartenfach nicht im privaten Modus öffnen.</p></div>';
     return;
@@ -1569,7 +1614,7 @@ async function handleIncomingLink() {
 
 /** Einmalig: Logo-Farben aus vorhandenen Kartenfotos lesen (für Karten ohne bekannte Marke). */
 async function addPalettes() {
-  const todo = state.cards.filter(c => c.front && !c.palette && !brandStyle(c.name));
+  const todo = state.cards.filter(c => safeImageUrl(c.front) && !c.palette && !brandStyle(c.name));
   if (!todo.length) return;
   for (const c of todo) { c.palette = await extractPalette(c.front); await db.put(c); }
   if (!history.state?.card && !$('.sheet-backdrop')) renderList();
